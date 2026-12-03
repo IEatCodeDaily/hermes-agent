@@ -777,6 +777,7 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
 
                 tokens = set_session_vars(
                     session_key=session_id, session_id=session_id, cwd=state.cwd, cron_session="",
+                    async_delivery=False,  # editor sessions cannot take a wake; see tui_gateway._set_session_context
                 )
                 return lambda: clear_session_vars(tokens)
 
