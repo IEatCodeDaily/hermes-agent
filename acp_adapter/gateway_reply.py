@@ -126,6 +126,10 @@ class GatewayReplyMixin:
             return "" if not streamed and text.strip() in {s.strip() for s in shown} else remainder
         if text.strip() == streamed.strip():
             return ""
+        # The settled text arrives stripped (and may gain a trailing footer) while the stream kept its
+        # leading whitespace: ``text.startswith(streamed)`` misses, but the answer is already on screen.
+        if (head := streamed.strip()) and text.startswith(head):
+            return text[len(head):]
         return "\n\n" + text
 
     async def _close_card(self, editor_id, tool_call, options, response):
