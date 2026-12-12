@@ -968,6 +968,12 @@ class GatewayStartupMixin:
             self._gateway_health_export_runtime = start_gateway_health_export(load_config())
             if getattr(self._gateway_health_export_runtime, "enabled", False):
                 logger.info("Gateway health OTLP export: enabled")
+        with _log_suppressed(logging.DEBUG, "agent-trace OTLP plane startup failed", exc_info=True):
+            from hermes_cli.config import load_config as _lc
+            from agent.monitoring.agent_traces import start_agent_trace_plane
+            self._agent_trace_plane = start_agent_trace_plane(await asyncio.to_thread(_lc))
+            if self._agent_trace_plane is not None:
+                logger.info("Agent-trace OTLP plane: enabled")
         # Supply-chain advisories: log only (never block startup or surface to users; only the operator can act).
         with _log_suppressed(logging.DEBUG, "security advisory check failed at gateway startup", exc_info=True):
             from hermes_cli.security_advisories import detect_compromised, gateway_log_message

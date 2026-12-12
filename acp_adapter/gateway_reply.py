@@ -126,6 +126,11 @@ class GatewayReplyMixin:
             return "" if not streamed and text.strip() in {s.strip() for s in shown} else remainder
         if text.strip() == streamed.strip():
             return ""
+        # The gateway prepends a display-only header (show_reasoning's reasoning block) to the
+        # settled text; the reasoning already went out as thought chunks and the answer was
+        # streamed, so only what follows the streamed answer is new.
+        if streamed.strip() and (idx := text.rfind(streamed)) >= 0:
+            return text[idx + len(streamed):]
         return "\n\n" + text
 
     async def _close_card(self, editor_id, tool_call, options, response):

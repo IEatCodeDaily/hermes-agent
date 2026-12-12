@@ -371,6 +371,9 @@ async def _start_gateway_start_control_socket(runner):
             # Hosted-room transports install onto this listener; bind it here so every launcher
             # that starts the control socket (not only start_gateway) exposes it.
             runner.session_control_server = _control_server
+            # NOTE: a handover successor does NOT notify MAINPID itself — under NotifyAccess=main
+            # systemd drops notify messages from any pid but the current main. Blue sends the
+            # switch after green reports ready (gateway.run_shutdown.request_restart).
     except Exception as _cs_exc:
         logger.error("Control socket startup failed; the gateway cannot start without it: %s", _cs_exc)
         _control_server = None
@@ -795,6 +798,8 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
     # Only --force skips the host-lock refusal. Every generated unit carries --replace, so reading it as
     # --force there disabled the one arbiter of the two-units-at-once race; a replace that took the
     # owner over already freed the lock with that process.
+    # Blue-green handover successors stand by in ``run_gateway`` (before every guard), so by
+    # here the predecessor is gone and this is an ordinary claim.
     if not _start_gateway_claim_pid_file(force=force):
         release_gateway_runtime_lock()
         return False
@@ -817,6 +822,9 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
         _enable_multiplex_log_routing(runner.config)
         # ``--replace`` is explicit startup authority, not a durable reconnect policy: GatewayRunner scopes
         # it to cold adapter connects and clears it before the background reconnect watcher starts.
+        # Deliberately NOT given to a blue-green handover successor: takeover SIGTERMs the holder,
+        # which would kill blue mid-drain. Green's adapters fail the lock while blue holds it and
+        # reconnect once blue's stop releases it.
         runner._platform_lock_takeover_on_start = bool(replace)
 
         # Unexpected signals exit non-zero so service managers revive us; planned stops write a marker first.
@@ -898,6 +906,8 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
             # READY only once adapters, cron and housekeeping run; missing systemd state just disables watchdog.
             publish_gateway_runtime_ready(runner)
             runner._start_systemd_watchdog()
+            from acp_adapter.hosted import start_hosted_acp
+            runner._hosted_acp = await start_hosted_acp(runner)
             if idle_exit:
                 from gateway.run_idle_exit import arm_unmanaged_idle_exit
                 arm_unmanaged_idle_exit(runner)
@@ -910,6 +920,8 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
             await wait_gateway_runtime(runner)
         finally:
             try:
+                if (hosted_acp := getattr(runner, "_hosted_acp", None)) is not None:
+                    await hosted_acp.stop()
                 await runner.stop()
             finally:
                 verdict = await _start_gateway_shutdown_tail(
@@ -921,6 +933,8 @@ async def start_gateway(config: Optional[GatewayConfig] = None, replace: bool = 
         try:
             if runner is not None:
                 from gateway.run_runtime import drain_gateway_runtime
+                if (hosted_acp := getattr(runner, "_hosted_acp", None)) is not None:
+                    await hosted_acp.stop()
                 await drain_gateway_runtime(runner)
                 # Startup may have opened adapters before an exception or an early exit verdict. The
                 # same stop path owns their writers and DB handles on every exit, but when no stop ran

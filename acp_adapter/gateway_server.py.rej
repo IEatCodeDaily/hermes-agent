@@ -1,0 +1,38 @@
+--- acp_adapter/gateway_server.py
++++ acp_adapter/gateway_server.py
+@@ -313,7 +313,25 @@
+         # ``_adopt`` seeded the mode from the snapshot: a change the pump projected since is what the reply shows.
+         modes = session_modes({"edit_approval_policy": MODE_TO_EDIT_APPROVAL_POLICY[self._modes.setdefault(
+             session_id, session_modes(info).current_mode_id)]})
+-        return {"models": models, "modes": modes, "field_meta": meta}
++        return {"models": models, "modes": modes, "field_meta": meta,
++                "config_options": await self._reasoning_options(session_id)}
++
++    async def _reasoning_options(self, session_id):
++        """Expose the owner's existing per-session reasoning setting through ACP."""
++        from acp.schema import SessionConfigOptionSelect, SessionConfigSelectOption
++        current = await (await self._client()).rpc("config.get", session_id=session_id, key="reasoning")
++        return [SessionConfigOptionSelect(
++            id="reasoning", name="Thinking level", category="thought_level", type="select",
++            current_value=current["value"],
++            options=[SessionConfigSelectOption(value=v, name=v.title())
++                     for v in ("none", "minimal", "low", "medium", "high", "xhigh")])]
++
++    async def _set_reasoning_option(self, session_id, value):
++        if value not in ("none", "minimal", "low", "medium", "high", "xhigh"):
++            raise GatewayClientError("invalid_params")
++        await (await self._client()).rpc("config.set", session_id=session_id,
++                                        key="reasoning", value=value, scope="session")
++        return await self._reasoning_options(session_id)
+ 
+     async def _after_attach(self, session_id, editor_id):
+         from acp_adapter.gateway_session_meta import available_commands_update
+@@ -579,6 +597,8 @@
+         from acp.schema import SetSessionConfigOptionResponse
+         from acp_adapter.modes import EDIT_APPROVAL_POLICY_CONFIG_ID, EDIT_APPROVAL_POLICY_TO_MODE
+         session_id = self._held_session(session_id)
++        if config_id == "reasoning":
++            return SetSessionConfigOptionResponse(config_options=await self._set_reasoning_option(session_id, value))
+         if config_id == EDIT_APPROVAL_POLICY_CONFIG_ID:
+             if value not in EDIT_APPROVAL_POLICY_TO_MODE:
+                 raise GatewayClientError("invalid_params")

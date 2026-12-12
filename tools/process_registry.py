@@ -25,7 +25,13 @@ _IS_WINDOWS = platform.system() == "Windows"
 # (not merely "not Windows") so macOS and other POSIX platforms never touch systemd.
 # See #70716.
 _IS_LINUX = platform.system() == "Linux"
-from tools.environments.local import _find_shell, _resolve_safe_cwd, _sanitize_subprocess_env, _terminal_env
+from tools.environments.local import (
+    _find_shell,
+    _local_compute_policy_denial,
+    _resolve_safe_cwd,
+    _sanitize_subprocess_env,
+    _terminal_env,
+)
 from hermes_cli._subprocess_compat import windows_hide_flags
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, NamedTuple, Optional
@@ -1190,6 +1196,19 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         session = self._new_session(command, task_id, owner_task_id, session_key, _resolve_safe_cwd(cwd or os.getcwd()),
                                     persist_on_release=persist_on_release)
         pty_scope_attempted = False
+        denial = _local_compute_policy_denial(command)
+        if denial:
+            session.exited = True
+            session.exit_code = 126
+            session.completion_reason = "failed_start"
+            session.termination_source = "policy_denied"
+            session.output_buffer = denial.rstrip()
+            with self._lock:
+                self._prune_if_needed()
+                self._running[session.id] = session
+            self._write_checkpoint()
+            return session
+
         # A worker's pipe or PTY dies with the worker (the child's next write is SIGPIPE): write to a log.
         log = worker_output_log(session.id)
         if use_pty and log is None:

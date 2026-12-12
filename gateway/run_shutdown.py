@@ -31,6 +31,7 @@ from gateway.run_common import _UNSET
 from gateway.run_runtime import interrupt_side_agents, managed_turn_count, stop_managed_turns
 from gateway.run_shutdown_session_end import GatewaySessionEndMixin
 from gateway.shutdown_watchdog import arm_shutdown_watchdog, resolve_shutdown_watchdog_delay
+from gateway.agent_trace_emit import _shutdown_agent_trace_plane
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
@@ -1624,10 +1625,18 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
             )
             return False
         timeout = float(getattr(self, "_restart_after_turn_timeout", 0.0) or 0.0)
+        handoff = getattr(self, "_restart_handoff", None)
+        clamped_by_handoff = False
+        if handoff is not None:  # never let this phase consume the stop's share of the one deadline
+            clamped = handoff.phase_budget(timeout, reserve=handoff.stop_budget)
+            clamped_by_handoff = handoff is not None and clamped < timeout
+            timeout = clamped
         if timeout <= 0:
             logger.info(
-                "Restart requested with %d active work unit(s); "
-                "restart_after_turn_timeout=0 — entering stop()/drain immediately", active,
+                "Restart requested with %d active work unit(s); %s — entering stop()/drain immediately",
+                active,
+                "handoff deadline leaves no after-turn budget" if clamped_by_handoff
+                else "restart_after_turn_timeout=0",
             )
             return False
         logger.info(
@@ -1682,18 +1691,56 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
         self._draining = True
         from gateway.drain_control import open_restart_wait
         open_restart_wait(self)  # clients may still answer a turn parked on approval/clarify (#139041)
+        # ONE handoff deadline armed at restart admission: covers the after-turn wait, stop drain
+        # and teardown in a single monotonic bound, with a thread watchdog hard-exiting a wedged
+        # loop. Duplicate restart requests reuse this context and can never extend it.
+        from gateway.restart_handoff import begin as begin_restart_handoff
+        from gateway.shutdown_watchdog import resolve_shutdown_watchdog_delay
+        begin_restart_handoff(
+            self, stop_budget=resolve_shutdown_watchdog_delay(
+                float(getattr(self, "_stop_drain_timeout", 0.0) or 0.0)), arm=True)
         # The restart's after-turn wait is a drain window too: pollers of GET /v1/runs/{id} must see
         # the boundary from the moment new turns are refused, not only once stop() begins (#115133).
         self._mark_api_runs_shutdown_requested()
 
         async def _run_restart() -> None:
+            # Blue-green handover: the successor boots FIRST, so new sessions land on it while
+            # blue keeps serving established connections through its drain. Blue sends the
+            # MAINPID switch only after green reports ready (NotifyAccess=main drops green's
+            # own notify), and falls back to the classic drain-exit restart otherwise.
+            handover_child = None
+            from gateway import handover as _handover
+            if (not getattr(self, "_stop_requested_by_signal", False)
+                    and _handover.enabled(getattr(self, "_blue_green_restart", False))):
+                handover_child = _handover.spawn_successor()
+                ready = handover_child is not None and await _handover.wait_successor_standby(handover_child)
+                if ready:
+                    from gateway import systemd_notify
+                    if not systemd_notify.notify_mainpid(handover_child.pid):
+                        logger.warning("Blue-green handover: MAINPID notify failed (no systemd notify "
+                                       "socket); falling back to the drain-exit restart")
+                        ready = False
+                if ready:
+                    self._handover_promoted = True
+                else:
+                    logger.warning("Blue-green handover did not become ready (pid=%s); falling back "
+                                   "to the drain-exit restart", getattr(handover_child, "pid", None))
+                    if handover_child is not None:
+                        await asyncio.to_thread(_handover.terminate_successor, handover_child)
+                    handover_child = None
+                self._handover_child = handover_child
             await self._await_active_work_before_restart()
             # Detached helper only AFTER the after-turn wait, or its drain_timeout+5 deadline fires mid-turn.
-            if detached:
+            # Never when the handover succeeded: systemd's MainPID is already the successor, and a
+            # post-exit `gateway restart` would bounce the new gateway for nothing.
+            if detached and handover_child is None:
                 with _log_suppressed(logging.ERROR, "Failed to launch detached gateway restart helper: %s"):
                     await self._launch_detached_restart_command()
             await asyncio.sleep(0.05)
             await self.stop(restart=True, detached_restart=detached, service_restart=via_service)
+            handoff = getattr(self, "_restart_handoff", None)
+            if handoff is not None:  # clean exit reached: the watchdog must not fire on the way out
+                handoff.disarm()
 
         # NOT in _background_tasks: _stop_impl cancels those, which would cancel _run_restart while it
         # awaits _stop_task and skip _shutdown_event.set() / _exit_code = 75 (#12875). We still hold a strong reference in
@@ -2111,6 +2158,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
         releases PID/lock ownership after the writer drain."""
         from gateway.run import _hermes_home, _planned_restart_notification_path, _shutdown_gateway_health_export
         from utils import atomic_json_write
+        await _shutdown_agent_trace_plane(self)
         if getattr(self, "_startup_cleanup_only", False):  # start never ran: keep startup_failed + crash markers
             return _shutdown_gateway_health_export(self)
         # Clean-shutdown marker skips crash-turn recovery next boot; a timed-out drain left
@@ -2222,6 +2270,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
             GatewayRunner._stop_quiesce_and_close_session_dbs(self, timeout, ctx)
             await GatewayRunner._stop_persist_exit_state(self, ctx)
         finally:
+            await _shutdown_agent_trace_plane(self)
             _watchdog_done.set()
 
     async def stop(
@@ -2229,6 +2278,13 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
     ) -> None:
         """Stop the gateway and disconnect all adapters."""
         from gateway.run import GatewayRunner
+        # A handover successor never promoted to MainPID (signal stop during the handover
+        # window, or a fallback race) must not outlive this stop as a duplicate gateway.
+        _handover_child = getattr(self, "_handover_child", None)
+        if _handover_child is not None and not getattr(self, "_handover_promoted", False):
+            from gateway import handover as _handover_mod
+            await asyncio.to_thread(_handover_mod.terminate_successor, _handover_child)
+            self._handover_child = None
         # getattr-guard: shutdown-path tests build bare runners via object.__new__ that lack the
         # liveness-guard machinery.
         _stop_guards = getattr(self, "_stop_loop_liveness_guards", None)

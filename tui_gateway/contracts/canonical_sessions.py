@@ -155,6 +155,9 @@ class CanonicalSnapshot(Result):
     pending_connection: ConnectionRequestPayload | None = None
     # The session's todo snapshot (its transcript's newest todo result); null when it has none.
     todo_state: TodoState | None = None
+    # The exactly-once gateway-handoff record from gateway.session_handoff; None unless the
+    # session survived an owner-epoch transition and this resume carries its one notice.
+    handoff: dict | None = None
 
 
 class CanonicalListParams(ProfileParams):

@@ -30,6 +30,28 @@ from tools.environments.local_pythonpath import (
     _build_hermes_repo_root_aliases, _strip_hermes_owned_pythonpath_and_runtime_markers)
 
 
+def _local_compute_policy_denial(command: str) -> str | None:
+    """Return a denial message when the configured host policy rejects a command."""
+    checker = os.environ.get("HERMES_LOCAL_COMPUTE_POLICY", "").strip()
+    if not checker:
+        return None
+    try:
+        result = subprocess.run(
+            [checker],
+            input=command,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=3,
+            check=False,
+        )
+    except Exception as exc:
+        return f"BLOCKED: local-compute policy checker failed closed.\nReason: {exc}\n"
+    if result.returncode == 0:
+        return None
+    return (result.stdout or "").strip() or "BLOCKED: local compute policy denied this command."
+
+
 _IS_WINDOWS = platform.system() == "Windows"
 
 logger = logging.getLogger(__name__)
@@ -1029,6 +1051,14 @@ class LocalEnvironment(BaseEnvironment):
     def __init__(self, cwd: str = "", timeout: int = 60, env: dict | None = None, persistent: bool = True):
         super().__init__(cwd=_resolve_local_initial_cwd(cwd), timeout=timeout, env=env, persist_env=persistent)
         self.init_session()
+
+    def execute(self, command: str, cwd: str = "", **kwargs) -> dict:
+        # **kwargs: upstream signature drift (yield_handler etc.) must not break the gate.
+        denial = _local_compute_policy_denial(command)
+        if denial:
+            return {"output": denial.rstrip() + "\n", "returncode": 126}
+        return super().execute(command, cwd=cwd, **kwargs)
+
 
     def get_temp_dir(self) -> str:
         """Shell-safe writable temp dir. Precedence: ``TERMINAL_TEMP_DIR``, TMPDIR/TMP/TEMP
