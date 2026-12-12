@@ -94,6 +94,8 @@ class TurnFacadeMixin:
                     "cancelled" if admission.early_result.get("interrupted") else "timed_out"
                 )
                 return admission.early_result
+            # Admission may resolve a rotated resume tip; freeze it before mutable turn work.
+            session_id = str(task_context["session_id"])
             lease = admission.lease
             conversation_history = admission.conversation_history
 

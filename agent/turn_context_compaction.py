@@ -153,7 +153,11 @@ def _idle_compaction(
     _idle_after = getattr(agent, "compression_idle_compact_after_seconds", 0)
     if not (agent.compression_enabled and _idle_after > 0 and messages):
         return
-    _idle_gap = time.time() - getattr(agent, "_last_activity_ts", time.time())
+    # Prefer the gap captured at lease start (before the turn-entry stamp reset
+    # `_last_activity_ts`); fall back to clock math for paths that never started a lease.
+    _idle_gap = getattr(agent, "_pre_turn_idle_gap_seconds", None)
+    if _idle_gap is None:
+        _idle_gap = time.time() - getattr(agent, "_last_activity_ts", time.time())
     if _idle_gap < _idle_after:
         return
     _compressor = agent.context_compressor

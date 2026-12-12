@@ -27,28 +27,21 @@ from gateway.restart import (
     DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, GATEWAY_SERVICE_RESTART_EXIT_CODE,
     effective_stop_drain_timeout, effective_stop_watchdog_delay, resolve_cron_drain_budget
 )
+from gateway.agent_trace_emit import _shutdown_agent_trace_plane
 from gateway.run_common import _UNSET
 from gateway.run_runtime import interrupt_side_agents, managed_turn_count, stop_managed_turns
 from gateway.run_shutdown_session_end import GatewaySessionEndMixin
 from gateway.shutdown_watchdog import arm_shutdown_watchdog, resolve_shutdown_watchdog_delay
-from gateway.agent_trace_emit import _shutdown_agent_trace_plane
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
 
 
-def _exit_with_failure_verdict(runner) -> bool:
-    """True (after logging the reason) when the runner asked for a failure exit."""
-    if not runner.should_exit_with_failure:
-        return False
-    if runner.exit_reason:
-        logger.error("Gateway exiting with failure: %s", runner.exit_reason)
-    return True
-
-
 def _resolve_gateway_exit_verdict(runner, signal_initiated_shutdown: bool) -> bool:
     """Resolve the process verdict after either startup abort or normal shutdown."""
-    if _exit_with_failure_verdict(runner):
+    if runner.should_exit_with_failure:
+        if runner.exit_reason:
+            logger.error("Gateway exiting with failure: %s", runner.exit_reason)
         return False
     if runner.exit_code is not None:
         raise SystemExit(runner.exit_code)
@@ -1708,7 +1701,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin):
             # blue keeps serving established connections through its drain. Blue sends the
             # MAINPID switch only after green reports ready (NotifyAccess=main drops green's
             # own notify), and falls back to the classic drain-exit restart otherwise.
-            handover_child = None
+            handover_child: subprocess.Popen | None = None
             from gateway import handover as _handover
             if (not getattr(self, "_stop_requested_by_signal", False)
                     and _handover.enabled(getattr(self, "_blue_green_restart", False))):

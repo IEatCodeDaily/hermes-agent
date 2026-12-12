@@ -83,6 +83,14 @@ class DurableTurnLease:
     def start(self) -> None:
         with self._lock:
             self.turn_active = True
+        # Capture the true idle gap BEFORE stamping: the idle-compaction check runs later in
+        # this same turn, after the stamp below resets `_last_activity_ts`, so re-deriving the
+        # gap from the clock there would measure ~0 on every turn and never fire. Stale only
+        # if a turn skips lease start entirely; every durable turn admits a lease first.
+        _last = getattr(self.agent, "_last_activity_ts", None)
+        self.agent._pre_turn_idle_gap_seconds = (
+            time.time() - _last if _last is not None else None
+        )
         # Stamp the activity clock at turn entry: `_last_activity_ts` persists across turns, so
         # without this the watchdog would measure idle from the PREVIOUS turn and abort a fresh one.
         self.agent._touch_activity("starting new turn")

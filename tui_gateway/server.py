@@ -1070,6 +1070,10 @@ def _set_session_context(session_key: str, cwd: str | None = None, *, ui_session
             profile=profile,
             browser_control_principal=browser_control_principal,
             browser_control_transport_family=browser_control_transport_family, cwd=resolved,
+            # An editor-hosted (ACP) session cannot take a wake: the editor shows each injected turn as its own
+            # run and notification. Declare it so background notify/watch/heartbeat drop to poll and
+            # delegate_task runs inline, as for any other session that cannot receive a late completion.
+            async_delivery=source != "acp",
             ui_session_id=ui_session_id, cron_session="")
     return []
 

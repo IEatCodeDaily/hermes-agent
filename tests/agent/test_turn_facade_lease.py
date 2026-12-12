@@ -61,6 +61,20 @@ def _admit(agent, history=None):
     )
 
 
+def test_start_captures_pre_stamp_idle_gap(monkeypatch):
+    monkeypatch.setattr(
+        "agent.turn_liveness.resolve_turn_liveness_settings", lambda cfg: (None, 1.0)
+    )
+    agent = _agent(_Db())
+    agent._last_activity_ts = time.time() - 1_500
+    admission = _admit(agent)
+    assert admission.lease is not None
+    admission.lease.start()
+    gap = getattr(agent, "_pre_turn_idle_gap_seconds", None)
+    assert gap is not None and 1_490 <= gap <= 1_500
+    admission.lease.release()
+
+
 def test_fresh_row_leases_with_seed_kept_and_persist_disabled_skips(monkeypatch):
     monkeypatch.setattr(
         "agent.turn_liveness.resolve_turn_liveness_settings", lambda cfg: (None, 1.0)
