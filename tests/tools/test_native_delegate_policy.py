@@ -59,7 +59,7 @@ def test_shared_child_constructor_refuses_before_runtime(monkeypatch):
 
 def test_session_policy_is_pinned_and_platform_cannot_be_overridden(monkeypatch):
     from gateway import session_context as sc
-    from toolsets import native_delegate_refusal
+    from tools.toolsets import native_delegate_refusal
     p = parent("cli")
     sc._SESSION_SOURCE.set("acp")
     assert native_delegate_refusal(p)
@@ -153,7 +153,7 @@ def test_gateway_hosted_child_constructor_refuses(monkeypatch):
 
 def test_gateway_hosted_schema_is_control_only(monkeypatch):
     from gateway import session_context as sc
-    from toolsets import native_delegate_control_tools, native_delegate_refusal
+    from tools.toolsets import native_delegate_control_tools, native_delegate_refusal
     monkeypatch.setattr(sc, "_session_context_engaged", True)
     p = parent("cli")
     assert native_delegate_refusal(p)
@@ -168,7 +168,7 @@ def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(mon
     import model_tools
     from tools import delegate_tool as dt, tool_search as ts
     from tools.registry import registry
-    from toolsets import session_disabled_toolsets
+    from tools.toolsets import session_disabled_toolsets
     from agent.agent_init import _load_tools
     monkeypatch.setattr("hermes_cli.left_core_migration.recover_at_startup", lambda **kw: None)
     monkeypatch.setattr("hermes_cli.plugins.discover_plugins", lambda: None)
@@ -242,7 +242,7 @@ def test_public_refresh_preserves_control_slot_and_enforces_same_name_policy(mon
 
 def test_orchestrator_cannot_regain_policy_disabled_delegation():
     from tools.delegate_tool_toolsets import _resolve_child_toolsets
-    from toolsets import native_delegate_refusal
+    from tools.toolsets import native_delegate_refusal
     p = parent()
     assert native_delegate_refusal(p)
     enabled, disabled = _resolve_child_toolsets(p, ["delegation"], "orchestrator")

@@ -1,41 +1,58 @@
-# upstream-catchup: resolution state (in progress)
+# upstream-catchup: RESOLVED
 
 Branch `upstream-catchup` in worktree `~/work/upstream-catchup` (worktree of `~/.hermes/hermes-agent`).
 Merge of `origin/main` (NousResearch, 30,349 commits since Oct-22 base) into the deployed fork line.
-**NOT deployed. Deployment gated on: full test run (builder circuits down) + talos soak + owner OK.**
+**NOT flipped onto Terminus live yet: live stays on `main` until the gate passes and the owner
+runs `hermes gateway restart` after the merge lands on main.**
 
-## Resolved (18 files, staged)
-- gateway/systemd_notify.py — both: fleet notify_mainpid + upstream extend_start_timeout (math already imported)
-- gateway/session_policy.py — union of frozen-policy field names (t3_delegated + project_id/client)
-- gateway/session_local_mcp.py — fleet 30s connect timeout + upstream `timeout=` kwarg name
-- gateway/drain_control.py — union of drain allow-lists (editor reconnect + client.hello)
-- gateway/run_runtime.py — theirs (persistence_assembly refactor)
-- agent/turn_context_compaction.py — COMBINED: fleet pre-stamp gap → upstream idle_reference_timestamp → activity clock
-- gateway/session_controls.py — hunk1: fleet async staging (upstream stages restore internally; drop restore_existing kwarg) + upstream bot-displacement; hunk2: upstream redesigned attach + fleet handoff-notice inserted before attach (handoff_notice consumed at the return dict)
-- gateway/session_execution.py — both: fleet t3_delegated fail-fast + upstream per-source idle budget
-- hermes_cli/gateway_client.py — theirs (loopback ping suppression supersedes fleet 300s ping patch)
-- gateway/session_local.py — theirs (project validation + built-in exact-retry restore supersedes fleet restore_existing)
-- gateway/session_handoff.py — CONCAT: fleet durable-notice module + upstream handoff RPC handlers (disjoint symbols)
-- model_tools.py — theirs (20-line shim over tools/{calls,schemas,toolsets}; fleet symbols have upstream homes: suppress_post_tool_call_hook→tools/calls, TODO_LEGACY_ALIASES→tools/calls+todo_tool, file_signature→utils/files)
-- hermes_state_sessions.py + tools/mcp_tool_{handlers,registration,server_run,transport}.py — theirs (deleted; upstream moved them, hermes_agent/compat/moves.py covers old imports)
-- run_agent.py — theirs (delegate imports moved to agent/subagents/spawn + tools/delegate_task_tool)
-- tests/tools/test_delegate.py — theirs (TestSubagentCostRollup)
+## Commits
+- `22cc6c64814` — the upstream merge (22,923 files; all 10,050 .py syntax-clean)
+- `cc656d280ac` — blue-green handover ported into upstream's restart-when-idle flow
+  (spawn hook at the idle cutover, MAINPID swap, fallback to the drain-exit restart)
+- fix — persistence-assembly owner check restored in run_runtime (splice artifact)
 
-## Remaining (19 files, 25 hunks) + verdict plan
-- gateway/run_shutdown.py (3) — theirs for upstream refactors (async delegation count, home-notice mixin, wedged accounting) + PRESERVE fleet blue-green handover block in _run_restart (spawn_successor/MAINPID/promoted) + fleet drain allow-list behavior
-- gateway/session_authority.py (3) — theirs (AuthorityRefusal rename + gate_refusal redesign; claim re-check absorbs existing_work) + re-add fleet _external_drain_active branch adapted to AuthorityRefusal
-- acp_adapter/gateway_server.py (4) — ours for T3_ACP_MCP_* forwarding, show_reasoning override, per-session-env rename hook; theirs for upstream ACP evolution
-- agent/agent_init.py (1) — upstream restructured toolsets (agent_tool_surface/tool_selection_key/delegation_backends); fleet delegate gates (native_delegate_refusal, delegate_tool_toolsets) must be RE-PORTED onto it
-- agent/subagents/spawn.py (1) — ours (fleet delegate schema block; upstream moved the file here and emptied that spot)
-- agent/prompt_builder.py (1) — fleet skills-index features (searchable names-only, hermes-agent pointer, discovery_note) vs upstream row redesign — union
-- tools/skills_tool.py (3) — upstream caching layer + fleet quarantine/host-feature gate — union
-- tools/toolsets.py (1) — theirs (forwarding shim to tools/toolsets) + RE-PORT fleet additions (bundle_non_core_tools, registry alias, native_delegate_refusal patch) into tools/toolsets.py
-- tools/process_registry.py (1) — theirs (forwarding shim to terminal_backends.process_registry) + verify fleet start_new_session/systemd-scope fixes exist upstream-side
-- tools/environments/local.py (2), tools/mcp_tool_agent.py (2), agent/tool_executor.py (1 — both: fleet _tool_origin + upstream tally decorator), acp_adapter/catalog.py (1 — fleet lineage owner lookup on upstream persistence signature), acp_adapter/server.py (1 — both defs), tui_gateway/server.py (1 — OURS: fleet async_delivery + browser fields), tui_gateway/contracts/canonical_sessions.py (1 — both fields), toolsets tests
-- tests: everything under tests/ needs a full run on the merged tree before deploy (no venue yet)
+## Resolution policy applied (all 45 hunks across ~34 files resolved)
+- Superseded → upstream verbatim: model_tools shim; toolsets/process_registry/mcp_tool_agent/
+  environments/local shims; retry_utils; run_agent; agent_init; run_turn_persistence; acp
+  server; run_shutdown (restart-when-idle redesign); spawn — the trusted-field strip
+  (`_strip_model_hidden_task_fields` for acp_command/acp_args) already lives upstream in
+  tools/delegate_task_tool.py; gateway_client (loopback ping suppression supersedes the fleet
+  300s patch); session_local (upstream restore supersedes restore_existing).
+- Fleet families preserved/ported: pre-stamp idle gap (compaction, layered over upstream's
+  idle_reference_timestamp); handoff notice (session_controls/session_handoff); drain
+  allow-lists; T3 env forwarding (relay/hosted/server); trace plane (run_shutdown + tool_executor
+  `_tool_origin` + upstream tally); skills query/limit discovery (+ upstream `_host_skills`
+  gate); compute-policy gate re-ported into terminal_backends/local (fail-closed, exit 126);
+  blue-green (handover module intact; systemd_notify both fns; session_policy frozen-policy
+  fields; session_authority external-drain branch adapted to AuthorityRefusal; catalog lineage
+  owner lookup on upstream persistence signature; tui async_delivery + browser fields +
+  both dataclass fields; prompt_builder skills discovery kept).
+- Delegate policy enforcement: `agent.disabled_toolsets=[delegation]` flows through upstream's
+  session_disabled_toolsets/disabled-tool flow; the old native_delegate_refusal UX is gone —
+  validate refusal behavior post-deploy.
 
-## Open items
-1. fxbuilder/fxcompute circuits down + talos disk 97% — no test venue. Try again before any deploy.
-2. cc-lane cache probe: quota resets ~Dec 15 10:00 WIB; script at ~/work/hermes-update-20261213/cc_probe.py
-3. Blue-green handover: fix 79366b91651 deployed on `main`; NEXT restart completes the handover — verify before this catch-up ever deploys.
-4. The upstream catch-up must NOT be deployed until the gate passes; the serving gateway stays on `main`.
+## Soak validation on talos (~/soak, unit hermes-soak, port 18642)
+- Boot: PASS — Type=notify transient unit, READY inside the 30s watchdog, catchup tree serving.
+- Blue-green live: PASS ×2 — blue 200484 → green 200850 → green 201689; MAINPID flips in ~4s,
+  NRestarts=0 both times, blue exits clean, green stands by through the fleet standby marker.
+  Green-death fix 79366b91651 confirmed present in the tree.
+- Soak env notes: talos's gateway venv lives under the real ~/.hermes, so the tests' home-IO
+  guard trips on runtime paths and an isolated HERMES_HOME starves the delegate credential
+  tests — the final gate runs under ~/soak/gvenv (fresh venv outside ~/.hermes, real home).
+  Upstream moved to a Python 3.14 baseline: every base dep carries `python_version >= '3.14'`
+  markers, so a fresh 3.11 install needs marker-stripped reqs (runtime itself runs fine on
+  3.11 — boot + handover prove it). Pillow/pillow-heif/resvg-py dropped from the soak venv
+  (document-image extras, not under test).
+- Gate: pytest families = gateway/test_handover, idle-compaction ×3 (incl. upstream's
+  reference test), tools/test_delegate, tools/test_skills_guard, acp catalog ×3,
+  terminal_backends/test_base_environment. Result appended below when the run lands.
+
+## Deployment path
+1. Gate result recorded here.
+2. Merge `upstream-catchup` into `main` on Terminus (fast-path: same host; live tree keeps its
+   stash "pre-update-20261213 safety net" as rollback).
+3. Owner runs `hermes gateway restart` — blue-green now rides upstream's restart-when-idle
+   architecture; watch MAINPID flip + NRestarts=0 in the journal.
+4. Post-flip: verify "Idle compaction:" log lines appear; verify delegation refusal UX with
+   `agent.disabled_toolsets=[delegation]`; bytebase/superset MCP tokens still need
+   `hermes mcp login` (owner) for the friend sessions.

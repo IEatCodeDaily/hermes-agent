@@ -121,7 +121,7 @@ def _resolve_child_toolsets(
     inherited_disabled = (
         [str(name) for name in raw_parent_disabled] if isinstance(raw_parent_disabled, (list, tuple, set)) else []
     )
-    from toolsets import native_delegate_refusal
+    from tools.toolsets import native_delegate_refusal
     denied = native_delegate_refusal(parent_agent) is not None
     if denied and "delegation" not in inherited_disabled:
         inherited_disabled.append("delegation")
