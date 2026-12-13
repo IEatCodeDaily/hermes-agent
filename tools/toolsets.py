@@ -502,10 +502,15 @@ def get_toolset_names() -> list[str]:
     return sorted(set(TOOLSETS.keys()) | set(_plugin_display_names()))
 
 
-def session_platform_tool_drops(platform: Optional[str]) -> frozenset:
-    """Tools of every platform-gated toolset that a session on *platform* does not get."""
-    return frozenset(tool for name, platforms in TOOLSET_SESSION_PLATFORMS.items() if platform not in platforms
-                     for tool in resolve_toolset(name))
+def session_platform_tool_drops(platform: Optional[str], *, native_delegate_denied: Optional[bool] = None) -> frozenset:
+    """Platform-gated tools, plus the exact native spawn schema (controls are injected separately)."""
+    drops = frozenset(tool for name, platforms in TOOLSET_SESSION_PLATFORMS.items() if platform not in platforms
+                      for tool in resolve_toolset(name))
+    denied = (acp_delegate_refusal(platform) is not None if native_delegate_denied is None
+              else native_delegate_denied or platform == "acp")
+    if denied:
+        drops = drops | {"delegate_task"}
+    return drops
 
 
 def session_disabled_toolsets(
@@ -532,7 +537,8 @@ def agent_tool_drops(agent: Any) -> frozenset:
     """Tool names *agent* never carries, whatever its toolsets resolved to: the side-agent drops and
     the toolsets its session platform does not get. Applied at load, MCP refresh and prefix restore."""
     from tools.connectors.turn import side_agent_tool_drops
-    return side_agent_tool_drops(agent) | session_platform_tool_drops(getattr(agent, "platform", None))
+    return side_agent_tool_drops(agent) | session_platform_tool_drops(
+        getattr(agent, "platform", None), native_delegate_denied=native_delegate_refusal(agent) is not None)
 
 
 def agent_tool_surface(agent: Any, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:

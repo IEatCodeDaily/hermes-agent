@@ -235,6 +235,11 @@ def _build_child_agent(
     session_id: Optional[str] = None,
     expect_endpoint: Optional[tuple] = None,  # endpoint_identity it first ran on; a different one refuses
 ):
+
+    from tools.toolsets import native_delegate_refusal
+    refusal = native_delegate_refusal(parent_agent)
+    if refusal is not None:
+        raise ValueError(refusal)
     """Build (don't run) a child AIAgent on the main thread. override_* (from delegation config) replace parent
     inheritance so children can run on a different provider:model pair. ``profile_home`` builds (and later runs,
     see ``_ChildRun.await_child``) the child inside that profile's scope; it never shares the parent's pool."""

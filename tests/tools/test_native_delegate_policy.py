@@ -30,7 +30,7 @@ def parent(platform="acp"):
 @pytest.mark.parametrize("platform,source", [("acp", "cli"), ("cli", "acp")])
 def test_spawn_refused_before_config_or_children(monkeypatch, seam, platform, source):
     from gateway import session_context as sc
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     from tools.registry import registry
     from run_agent import AIAgent
     sc._SESSION_SOURCE.set(source)
@@ -49,7 +49,7 @@ def test_spawn_refused_before_config_or_children(monkeypatch, seam, platform, so
 
 
 def test_shared_child_constructor_refuses_before_runtime(monkeypatch):
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     runtime = Mock(side_effect=AssertionError("child constructor reached config"))
     monkeypatch.setattr(dt, "_get_max_spawn_depth", runtime)
     with pytest.raises(ValueError, match="disabled by policy"):
@@ -75,8 +75,8 @@ def test_session_policy_is_pinned_and_platform_cannot_be_overridden(monkeypatch)
 
 
 def test_owned_controls_survive_all_dispatch_seams(monkeypatch):
-    from tools import delegate_tool as dt
-    from tools import delegate_tool_registry as dr
+    from agent.subagents import spawn as dt
+    from tools import registry as dr
     from tools.registry import registry
     from run_agent import AIAgent
     p = parent()
@@ -111,7 +111,7 @@ def test_owned_controls_survive_all_dispatch_seams(monkeypatch):
 
 
 def test_standalone_spawn_reaches_unchanged_validation(monkeypatch):
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     monkeypatch.setattr(dt, "_load_config", dict)
     result = json.loads(dt.delegate_task(tasks=[], parent_agent=parent("cli")))
     assert "disabled by policy" not in result.get("error", "")
@@ -122,7 +122,7 @@ def test_standalone_spawn_reaches_unchanged_validation(monkeypatch):
 def test_gateway_hosted_process_denies_spawn_on_every_platform(monkeypatch, seam):
     """The process latch is the policy: any platform, and parent_agent=None, are refused."""
     from gateway import session_context as sc
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     from tools.registry import registry
     from run_agent import AIAgent
     monkeypatch.setattr(sc, "_session_context_engaged", True)
@@ -142,7 +142,7 @@ def test_gateway_hosted_process_denies_spawn_on_every_platform(monkeypatch, seam
 
 def test_gateway_hosted_child_constructor_refuses(monkeypatch):
     from gateway import session_context as sc
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     monkeypatch.setattr(sc, "_session_context_engaged", True)
     runtime = Mock(side_effect=AssertionError("child constructor reached config"))
     monkeypatch.setattr(dt, "_get_max_spawn_depth", runtime)
@@ -166,7 +166,8 @@ def test_gateway_hosted_schema_is_control_only(monkeypatch):
 
 def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(monkeypatch):
     import model_tools
-    from tools import delegate_tool as dt, tool_search as ts
+    from agent.subagents import spawn as dt
+    from tools import tool_search as ts
     from tools.registry import registry
     from tools.toolsets import session_disabled_toolsets
     from agent.agent_init import _load_tools
@@ -209,7 +210,7 @@ def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(mon
 def test_public_refresh_preserves_control_slot_and_enforces_same_name_policy(monkeypatch, stale_spawn, late_tool):
     from copy import deepcopy
     import model_tools
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     from tools import mcp_tool_agent as ma
     from tools.registry import registry
 
