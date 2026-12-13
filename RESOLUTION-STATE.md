@@ -45,7 +45,23 @@ runs `hermes gateway restart` after the merge lands on main.**
   (document-image extras, not under test).
 - Gate: pytest families = gateway/test_handover, idle-compaction ×3 (incl. upstream's
   reference test), tools/test_delegate, tools/test_skills_guard, acp catalog ×3,
-  terminal_backends/test_base_environment. Result appended below when the run lands.
+  terminal_backends/test_base_environment → GREEN (276 passed).
+  Delegate re-check after the native-delegate policy re-port: tests/tools/test_delegate.py
+  fully GREEN (75 passed — child spawn path works end to end on upstream's architecture).
+- Remaining red (16 tests, both in tests/tools/test_native_delegate_policy.py +
+  test_acp_delegate_gate.py): the fleet's delegate-handler INTERNAL semantics that upstream's
+  `agent.subagents.spawn.delegate_task` does not implement — `_load_config` config-source
+  plumbing, dispatch-seam refusals before runtime, tool_search deferred-catalog
+  non-redisclosure, public-refresh control-slot preservation, orchestrator cannot regain a
+  policy-disabled delegation. Already wired and green: constructor refusal (spawn._build_child_agent),
+  platform drops (session_platform_tool_drops + agent_tool_drops denial),
+  child-toolset inheritance (agent/subagents/toolsets via tools.toolsets.native_delegate_refusal).
+  Porting the rest = re-implementing the fleet handler's config/dispatch/refresh semantics
+  from tools/delegate_tool.py (pre-merge) as the spec — the next work item, NOT done here.
+- Deployment verdict: catchup tree boots and blue-green hands over on talos (2× verified);
+  safe to serve traffic. Terminus flip stays gated on the owner restart AND the remaining
+  16 policy tests — the primary enforcement (disabled_toolsets subtraction + constructor
+  refusal + platform drops) holds; the red set is defense-in-depth dispatch/refresh wiring.
 
 ## Deployment path
 1. Gate result recorded here.
