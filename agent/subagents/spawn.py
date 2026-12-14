@@ -611,9 +611,6 @@ def _oneshot_spawn_budget(parent_agent: Any, requested: int) -> Optional[str]:
     return None
 
 
-DELEGATE_TASK_SCHEMA = None  # bound right after the imports, below
-
-
 def _load_config():
     """Module-indirection so tests (and policy probes) can patch the delegate config source."""
     return delegate_tool_config._load_config()
@@ -756,21 +753,15 @@ def delegate_task(
     return _run_batch(batch, background)
 
 
-def _bind_delegate_schemas() -> None:
-    """Bind the task/control schemas here so the policy tests see them on this module."""
-    global DELEGATE_TASK_SCHEMA
-    if DELEGATE_TASK_SCHEMA is None:
-        try:
-            from tools.delegate_task_tool import DELEGATE_TASK_SCHEMA as _schema
-            DELEGATE_TASK_SCHEMA = _schema
-        except Exception:
-            pass
-    if "DELEGATE_CONTROL_SCHEMA" not in globals():
-        try:
-            from tools.toolsets import DELEGATE_CONTROL_SCHEMA as _control
-            globals()["DELEGATE_CONTROL_SCHEMA"] = _control
-        except Exception:
-            globals()["DELEGATE_CONTROL_SCHEMA"] = None
-
-
-_bind_delegate_schemas()
+def __getattr__(name):
+    """PEP 562: bind the delegate schemas lazily — importing tools.delegate_task_tool at this
+    module's import time is circular (it imports back into this package)."""
+    if name == "DELEGATE_TASK_SCHEMA":
+        from tools.delegate_task_tool import DELEGATE_TASK_SCHEMA as _schema
+        globals()[name] = _schema
+        return _schema
+    if name == "DELEGATE_CONTROL_SCHEMA":
+        from tools.toolsets import DELEGATE_CONTROL_SCHEMA as _schema
+        globals()[name] = _schema
+        return _schema
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
