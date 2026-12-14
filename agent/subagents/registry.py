@@ -132,7 +132,7 @@ def _close_subagent_steering(subagent_id: str, agent: Any) -> Optional[str]:
     wins and the caller is rejected. Exact agent identity prevents a finishing child with a recycled public id from
     closing its replacement."""
     with _active_subagents_lock:
-        record = _active_subagents.get(subagent_id)
+        record = _live_store().get(subagent_id)
         if record is None or record.get("agent") is not agent:
             return None
         record["accepting_steer"] = False
@@ -151,7 +151,7 @@ def interrupt_subagent(subagent_id: str) -> bool:
     (cooperative: the flag propagates to in-flight tools and recurses into
     grandchildren via AIAgent.interrupt()). True iff a matching subagent was found."""
     with _active_subagents_lock:
-        record = _active_subagents.get(subagent_id)
+        record = _live_store().get(subagent_id)
     agent = record.get("agent") if record else None
     if agent is None:
         return False
@@ -194,7 +194,7 @@ def steer_subagent(
     if not text or not text.strip():
         return False
     with _active_subagents_lock:
-        record = _active_subagents.get(subagent_id)
+        record = _live_store().get(subagent_id)
         if not record or not record.get("accepting_steer", False):
             return False
         if owner_session_id is not None and (

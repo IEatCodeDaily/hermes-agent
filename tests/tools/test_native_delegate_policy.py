@@ -194,7 +194,7 @@ def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(mon
         assert "Spawn subagents" not in described
         assert "\"tasks\"" not in described
         assert registry.dispatch(editor, {}, parent_agent=p) == "editor-ok"
-        from tools.mcp_tool_agent import _drop_session_tools, _resolve_refresh_toolsets
+        from agent.tool_snapshot import _drop_session_tools, _resolve_refresh_toolsets
         stale = [{"type": "function", "function": dt.DELEGATE_TASK_SCHEMA},
                  {"type": "function", "function": {"name": editor}}]
         refreshed, names = _drop_session_tools(p, stale, {"delegate_task", editor})
@@ -211,7 +211,7 @@ def test_public_refresh_preserves_control_slot_and_enforces_same_name_policy(mon
     from copy import deepcopy
     import model_tools
     from agent.subagents import spawn as dt
-    from tools import mcp_tool_agent as ma
+    from agent import tool_snapshot as ma
     from tools.registry import registry
 
     def definition(name, description="original"):
