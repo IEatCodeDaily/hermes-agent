@@ -167,7 +167,7 @@ def test_gateway_hosted_schema_is_control_only(monkeypatch):
 def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(monkeypatch):
     import model_tools
     from agent.subagents import spawn as dt
-    from tools import tool_search as ts
+    from tools import deferral as ts
     from tools.registry import registry
     from tools.toolsets import session_disabled_toolsets
     from agent.agent_init import _load_tools

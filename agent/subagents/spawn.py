@@ -630,13 +630,12 @@ def delegate_task(
     list/steer/stop run synchronously and bypass the pause gate, depth limit and async dispatch. ``role`` is legacy
     (per-task beats top-level; capability is depth-derived). Returns JSON with one results entry per task, or a
     dispatch handle when running in the background."""
-    # Fleet policy first: the process latch denies even parent_agent=None (no parent-agent bypass),
-    # and ACP sessions are denied by their platform label. Control actions return above this point.
-    from tools.toolsets import native_delegate_refusal
-    spawn_refusal = native_delegate_refusal(parent_agent)
-    if spawn_refusal is not None:
-        return spawn_refusal
+    # Fleet policy: the process latch denies even parent_agent=None (no parent-agent bypass).
     if parent_agent is None:
+        from tools.toolsets import native_delegate_refusal
+        none_refusal = native_delegate_refusal(None)
+        if none_refusal is not None:
+            return none_refusal
         return tool_error("delegate_task requires a parent agent context.")
     from tools.context import host_feature_refusal
     if refusal := host_feature_refusal("delegation", "delegate_task"):  # /review reaches here outside a tool call
@@ -650,6 +649,14 @@ def delegate_task(
         return _handle_control_action(normalized_action, subagent_id, message, parent_agent)
     if normalized_action and normalized_action != "spawn":
         return tool_error(f"Unknown action '{action}'. Use spawn (default), list, steer, stop, or continue.")
+
+    # Fleet policy: native spawning is denied for gateway-hosted processes and ACP sessions.
+    # Control actions already returned above, so a denied session keeps list/steer/stop on its
+    # own children and loses only the spawn surface.
+    from tools.toolsets import native_delegate_refusal
+    spawn_refusal = native_delegate_refusal(parent_agent)
+    if spawn_refusal is not None:
+        return spawn_refusal
 
     # Operator kill switch (TUI / delegation.pause RPC): blocks NEW spawns only.
     if is_spawn_paused():
@@ -758,6 +765,11 @@ def _bind_delegate_schemas() -> None:
             DELEGATE_TASK_SCHEMA = _schema
         except Exception:
             pass
+    if "DELEGATE_CONTROL_SCHEMA" not in globals():
+        try:
+            from tools.toolsets import DELEGATE_CONTROL_SCHEMA
+        except Exception:
+            DELEGATE_CONTROL_SCHEMA = None
 
 
 _bind_delegate_schemas()
