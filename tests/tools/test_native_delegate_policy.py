@@ -242,7 +242,7 @@ def test_public_refresh_preserves_control_slot_and_enforces_same_name_policy(mon
 
 
 def test_orchestrator_cannot_regain_policy_disabled_delegation():
-    from tools.delegate_tool_toolsets import _resolve_child_toolsets
+    from agent.subagents.toolsets import _resolve_child_toolsets
     from tools.toolsets import native_delegate_refusal
     p = parent()
     assert native_delegate_refusal(p)

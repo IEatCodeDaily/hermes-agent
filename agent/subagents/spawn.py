@@ -611,6 +611,14 @@ def _oneshot_spawn_budget(parent_agent: Any, requested: int) -> Optional[str]:
     return None
 
 
+DELEGATE_TASK_SCHEMA = None  # bound right after the imports, below
+
+
+def _load_config():
+    """Module-indirection so tests (and policy probes) can patch the delegate config source."""
+    return delegate_tool_config._load_config()
+
+
 def delegate_task(
     goal: Optional[str] = None, context: Optional[str] = None, tasks: Optional[list[dict[str, Any]]] = None,
     max_iterations: Optional[int] = None, role: Optional[str] = None, background: Optional[bool] = None,
@@ -637,6 +645,14 @@ def delegate_task(
     if normalized_action and normalized_action != "spawn":
         return tool_error(f"Unknown action '{action}'. Use spawn (default), list, steer, stop, or continue.")
 
+    # Fleet policy: native spawning is host-level denied for gateway-hosted processes and ACP
+    # sessions (transport policy, never model arguments). Control actions already returned above,
+    # so a denied session keeps list/steer/stop on its own children and loses only spawn.
+    from tools.toolsets import native_delegate_refusal
+    spawn_refusal = native_delegate_refusal(parent_agent)
+    if spawn_refusal is not None:
+        return spawn_refusal
+
     # Operator kill switch (TUI / delegation.pause RPC): blocks NEW spawns only.
     if is_spawn_paused():
         return tool_error(
@@ -658,7 +674,7 @@ def delegate_task(
             f"multiplies API cost)."
         )
 
-    cfg = delegate_tool_config._load_config()
+    cfg = _load_config()
     default_max_iter = delegate_tool_config._get_max_iterations()
     # Caller-supplied max_iterations is ignored: the config value is authoritative
     # so budgets stay predictable (kwarg kept for internal callers/tests).
@@ -733,3 +749,17 @@ def delegate_task(
         live_home=_live_home, refused=refused,
     )
     return _run_batch(batch, background)
+
+
+def _bind_delegate_schemas() -> None:
+    """Bind the task/control schemas here so the policy tests see them on this module."""
+    global DELEGATE_TASK_SCHEMA
+    if DELEGATE_TASK_SCHEMA is None:
+        try:
+            from tools.delegate_task_tool import DELEGATE_TASK_SCHEMA as _schema
+            DELEGATE_TASK_SCHEMA = _schema
+        except Exception:
+            pass
+
+
+_bind_delegate_schemas()

@@ -515,6 +515,7 @@ def session_platform_tool_drops(platform: Optional[str], *, native_delegate_deni
 
 def session_disabled_toolsets(
     disabled: Optional[list[str]], platform: Optional[str], *, oneshot: bool = False,
+    native_delegate_denied: Optional[bool] = None,
 ) -> Optional[list[str]]:
     """*disabled* plus every platform-gated toolset a session on *platform* does not get, and for a *oneshot*
     session the toolsets nobody is there to use (``agent.oneshot_footprint.ONESHOT_DISABLED_TOOLSETS``). An agent
@@ -524,6 +525,11 @@ def session_disabled_toolsets(
     gated = [name for name, platforms in TOOLSET_SESSION_PLATFORMS.items() if platform not in platforms]
     gated += ONESHOT_DISABLED_TOOLSETS if oneshot else ()
     gated = [name for name in gated if name not in (disabled or ())]
+    denied = (acp_delegate_refusal(platform) is not None if native_delegate_denied is None
+              else native_delegate_denied or platform == "acp")
+    if denied and "delegation" not in (disabled or ()):
+        gated.append("delegation")
+
     return [*(disabled or ()), *gated] if gated else disabled
 
 

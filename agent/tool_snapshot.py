@@ -70,11 +70,27 @@ def _tool_defs_content_changed(agent, new_defs: list) -> bool:
 def _drop_session_tools(agent, new_defs: list, new_names: set) -> tuple:
     # Drops only: runs after a merge, where a carried or pinned entry keeps the bytes already sent. The one-shot
     # schema variants (``tools.toolsets.agent_tool_surface``) shape fresh definitions, before any merge.
-    from tools.toolsets import agent_tool_drops
+    # Fleet policy: when native spawning is denied for this agent, its delegate_task entry is not dropped but
+    # REPLACED with the control-only schema (list/steer/stop on existing children, no spawn surface).
+    from tools.toolsets import agent_tool_drops, native_delegate_refusal, DELEGATE_CONTROL_SCHEMA
+    from copy import deepcopy
     drops = agent_tool_drops(agent)
+    denied = "delegate_task" in drops and native_delegate_refusal(agent) is not None
     if not drops:
         return new_defs, new_names
-    return [entry for entry in new_defs if _def_name(entry) not in drops], new_names - drops
+    out, kept, swapped = [], set(), False
+    for entry in new_defs:
+        name = _def_name(entry)
+        if name == "delegate_task" and denied:
+            out.append({"type": "function", "function": deepcopy(DELEGATE_CONTROL_SCHEMA)})
+            kept.add(name)
+            swapped = True
+            continue
+        if name in drops:
+            continue
+        out.append(entry)
+        kept.add(name)
+    return out, (new_names - drops) | ({"delegate_task"} if swapped else set())
 
 
 def _frozen_tool_names(registered: set) -> frozenset:

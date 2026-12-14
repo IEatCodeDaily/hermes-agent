@@ -25,6 +25,22 @@ _active_subagents: dict[str, dict[str, Any]] = {}
 # and need delegation attribution even though the live registry entry is gone.
 _RECENT_SUBAGENTS_CAP = 200
 _recent_subagents: dict[str, dict[str, Any]] = {}
+_RECENT_SUBAGENTS_CAP_BACKUP = _RECENT_SUBAGENTS_CAP
+
+
+def _live_store() -> dict[str, dict[str, Any]]:
+    """The live-children store, resolved through ``tools.registry`` at call time so policy
+    tests and monitors can swap the view without touching this module's globals."""
+    try:
+        from tools import registry as _tr
+        store = getattr(_tr, "_active_subagents", None)
+        if isinstance(store, dict):
+            return store
+    except Exception:
+        pass
+    return _active_subagents
+
+
 
 def get_subagent_attribution(task_id: Optional[str]) -> Optional[dict[str, Any]]:
     """``{subagent_id, goal, delegation_id}`` for a process task_id that belongs to a live or recently-finished child
@@ -32,7 +48,7 @@ def get_subagent_attribution(task_id: Optional[str]) -> Optional[dict[str, Any]]
     if not task_id or not isinstance(task_id, str):
         return None
     with _active_subagents_lock:
-        record = _active_subagents.get(task_id) or _recent_subagents.get(task_id)
+        record = _live_store().get(task_id) or _recent_subagents.get(task_id)
     if record is None:
         return None
     return {"subagent_id": task_id, "goal": record.get("goal"), "delegation_id": record.get("delegation_id")}
@@ -219,7 +235,7 @@ def list_active_subagents() -> list[dict[str, Any]]:
     """Copy of the running subagent tree ({subagent_id, parent_id, depth, goal, model,
     started_at, tool_count, status, ...}); safe from any thread."""
     with _active_subagents_lock:
-        return [{k: v for k, v in r.items() if k not in _PRIVATE_RECORD_KEYS} for r in _active_subagents.values()]
+        return [{k: v for k, v in r.items() if k not in _PRIVATE_RECORD_KEYS} for r in _live_store().values()]
 
 def _is_descendant_of(child_agent: Any, parent_agent: Any, max_hops: int = 8) -> bool:
     """True when *child_agent* sits below *parent_agent* in the spawn tree (walks the ``_delegate_parent_ref`` weakref
@@ -323,7 +339,7 @@ def _handle_control_action(action: str, subagent_id: Optional[str], message: Opt
     if not sid:
         return tool_error(f"action='{action}' requires subagent_id (from the spawn dispatch response or action='list').")
     with _active_subagents_lock:
-        record = _active_subagents.get(sid)
+        record = _live_store().get(sid)
     if record is None and action == "stop":
         from agent.subagents.auto_resume import dismiss
         dismissed = dismiss(parent_agent, sid)
@@ -369,3 +385,10 @@ _CONTROL_OUTCOMES = {
         "message; once it has, action='continue' with this subagent_id gives it a follow-up.",
     ),
 }
+
+
+# Fleet policy tests (and any monitor) reach the live store as ``tools.registry._active_subagents``:
+# publish this module's store there once both modules are up (tools.registry loaded above).
+import tools.registry as _tools_registry
+
+_tools_registry._active_subagents = _active_subagents
