@@ -767,9 +767,10 @@ def _bind_delegate_schemas() -> None:
             pass
     if "DELEGATE_CONTROL_SCHEMA" not in globals():
         try:
-            from tools.toolsets import DELEGATE_CONTROL_SCHEMA
+            from tools.toolsets import DELEGATE_CONTROL_SCHEMA as _control
+            globals()["DELEGATE_CONTROL_SCHEMA"] = _control
         except Exception:
-            DELEGATE_CONTROL_SCHEMA = None
+            globals()["DELEGATE_CONTROL_SCHEMA"] = None
 
 
 _bind_delegate_schemas()
