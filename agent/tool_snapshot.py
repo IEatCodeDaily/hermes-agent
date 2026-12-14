@@ -166,9 +166,9 @@ def refresh_agent_mcp_tools(
     With ``preserve_prefix`` off (explicit ``/reload mcp``, and a rebuild before the
     first turn) a same-name schema change is published. The caller has already
     accepted the cache break, or nothing has been cached yet."""
-    from tools.schemas import get_tool_definitions
+    from model_tools import get_tool_definitions
     from tools.registry import registry
-    from tools.toolsets import agent_tool_surface, tool_selection_key
+    from tools.toolsets import agent_tool_surface, tool_selection_key, native_delegate_refusal
     enabled, disabled = _resolve_refresh_toolsets(agent, enabled_override, disabled_override)
     # Generation captured BEFORE the slow get_tool_definitions call (a slower caller holding an
     # OLDER set must not clobber a newer one); definitions computed OUTSIDE the lock.
@@ -177,6 +177,10 @@ def refresh_agent_mcp_tools(
     built_backend = saved_backend()
     new_defs = agent_tool_surface(agent, list(
         get_tool_definitions(enabled_toolsets=enabled, disabled_toolsets=disabled, quiet_mode=quiet_mode) or []))
+    # Fleet policy: a denied agent's delegate_task bytes must reach the wire as the control-only
+    # schema even when no tool NAME moved, so the swap forces the content-aware publish path.
+    if native_delegate_refusal(agent) is not None:
+        content_aware = True
     new_names = {_def_name(t) for t in new_defs}
     # Post-build families re-appended on LOCALS only; live attributes untouched until publish.
     staged_engine_names = _reinject_post_build_tools(agent, new_defs, new_names)

@@ -1188,7 +1188,7 @@ DELEGATE_CONTROL_SCHEMA: dict = {
             "message": {"type": "string",
                         "description": "Course-correction for action=steer."},
         },
-        "required": [],
+        "required": ["action"],
     },
 }
 

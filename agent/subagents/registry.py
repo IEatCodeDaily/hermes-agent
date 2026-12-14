@@ -300,7 +300,7 @@ def _owns_subagent_record(record: dict[str, Any], parent_agent: Any) -> bool:
 
 def _list_payload(parent_agent: Any) -> dict[str, Any]:
     with _active_subagents_lock:
-        records = list(_active_subagents.values())
+        records = list(_live_store().values())
     entries = []
     for r in records:
         if not _owns_subagent_record(r, parent_agent):
