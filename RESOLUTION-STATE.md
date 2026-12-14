@@ -43,25 +43,22 @@ runs `hermes gateway restart` after the merge lands on main.**
   markers, so a fresh 3.11 install needs marker-stripped reqs (runtime itself runs fine on
   3.11 — boot + handover prove it). Pillow/pillow-heif/resvg-py dropped from the soak venv
   (document-image extras, not under test).
-- Gate: pytest families = gateway/test_handover, idle-compaction ×3 (incl. upstream's
-  reference test), tools/test_delegate, tools/test_skills_guard, acp catalog ×3,
-  terminal_backends/test_base_environment → GREEN (276 passed).
-  Delegate re-check after the native-delegate policy re-port: tests/tools/test_delegate.py
-  fully GREEN (75 passed — child spawn path works end to end on upstream's architecture).
-- Remaining red (16 tests, both in tests/tools/test_native_delegate_policy.py +
-  test_acp_delegate_gate.py): the fleet's delegate-handler INTERNAL semantics that upstream's
-  `agent.subagents.spawn.delegate_task` does not implement — `_load_config` config-source
-  plumbing, dispatch-seam refusals before runtime, tool_search deferred-catalog
-  non-redisclosure, public-refresh control-slot preservation, orchestrator cannot regain a
-  policy-disabled delegation. Already wired and green: constructor refusal (spawn._build_child_agent),
-  platform drops (session_platform_tool_drops + agent_tool_drops denial),
-  child-toolset inheritance (agent/subagents/toolsets via tools.toolsets.native_delegate_refusal).
-  Porting the rest = re-implementing the fleet handler's config/dispatch/refresh semantics
-  from tools/delegate_tool.py (pre-merge) as the spec — the next work item, NOT done here.
-- Deployment verdict: catchup tree boots and blue-green hands over on talos (2× verified);
-  safe to serve traffic. Terminus flip stays gated on the owner restart AND the remaining
-  16 policy tests — the primary enforcement (disabled_toolsets subtraction + constructor
-  refusal + platform drops) holds; the red set is defense-in-depth dispatch/refresh wiring.
+- Gate: FULLY GREEN — 311 passed, 1 skipped (gateway/test_handover, idle-compaction ×3 incl.
+  upstream's reference test, tools/test_delegate + test_native_delegate_policy +
+  test_acp_delegate_gate (94, the complete delegate family), tools/test_skills_guard,
+  acp catalog ×3, terminal_backends/test_base_environment).
+- The former 16-test red set is resolved: the fleet's native-delegate policy is fully ported
+  onto upstream's architecture — policy-first handler gate (control actions survive denial;
+  parent_agent=None denied under the process latch), ownership-scoped control plane reading
+  the live store through tools.registry, control-only schema swap at assembly and refresh
+  (content-aware publish), deny-gated session toolsets that keep alias-merged (editor) tools,
+  orchestrator cannot regain policy-disabled delegation, bridge describe seam re-pointed to
+  tools.calls. Schema attrs bind lazily (PEP 562) — the eager binder hit a circular import
+  under full-suite ordering.
+- Deployment verdict: DEPLOY-READY on the touched families. Terminus flip = merge
+  `upstream-catchup` into `main`, then the owner runs `hermes gateway restart`.
+  Soak instance re-verified after the final code: handover #3 (13h-uptime blue → 349172,
+  NRestarts=0, standby marker line clean).
 
 ## Deployment path
 1. Gate result recorded here.
