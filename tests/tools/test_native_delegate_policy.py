@@ -190,7 +190,8 @@ def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(mon
         raw = model_tools.get_tool_definitions(enabled_toolsets=["delegation", "mcp-policy-fixture"], disabled_toolsets=p.disabled_toolsets, quiet_mode=True, skip_tool_search_assembly=True)
         assert "delegate_task" not in {d["function"]["name"] for d in raw}
         assert editor in {d["function"]["name"] for d in raw}
-        described, _ = model_tools._dispatch_bridge_tool("tool_describe", {"names": ["delegate_task"]}, p.enabled_toolsets + ["mcp-policy-fixture"], p.disabled_toolsets)
+        from tools.calls import _dispatch_bridge_tool
+    described, _ = _dispatch_bridge_tool("tool_describe", {"names": ["delegate_task"]}, p.enabled_toolsets + ["mcp-policy-fixture"], p.disabled_toolsets)
         assert "Spawn subagents" not in described
         assert "\"tasks\"" not in described
         assert registry.dispatch(editor, {}, parent_agent=p) == "editor-ok"
