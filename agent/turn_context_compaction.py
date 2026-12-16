@@ -229,9 +229,9 @@ def _idle_compaction(
     if _idle_gap is None:
         _now = time.time()
         _idle_ref = idle_reference_timestamp(messages, out.current_turn_user_idx)
-    if _idle_ref is None:
-        _idle_ref = getattr(agent, "_last_activity_ts", _now)
-    _idle_gap = _now - _idle_ref
+        if _idle_ref is None:
+            _idle_ref = getattr(agent, "_last_activity_ts", _now)
+        _idle_gap = _now - _idle_ref
     if _idle_gap < _idle_after:
         return
     admitted = idle_compaction_admission(agent, messages, out.active_system_prompt or "", _idle_gap)
