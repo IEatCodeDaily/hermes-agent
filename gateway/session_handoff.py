@@ -53,10 +53,13 @@ def _body(from_epoch: int, to_epoch: int, summary: dict) -> str:
 def ensure_session_handoff(owner, session_id: str) -> dict | None:
     """Return this transition's handoff record, creating it (and its one notice) once.
 
-    ``owner`` is the live session authority: ``.db`` (SessionDB), ``.epoch``,
+    ``owner`` is the live session authority: ``.persistence``, ``.epoch``,
     ``.profile_id``, ``.logical_owner(session_id)``, ``.physical_target(ref)``.
     """
-    db = owner.db
+    from persistence.sqlite.conversation._store.messages import _insert_message_rows
+    # ponytail: SQLite-only raw holder (notice + state_meta must share one txn); port to a
+    # repository verb if a non-SQLite persistence provider ever serves the gateway.
+    db = owner.persistence._bound_store().holder()
     logical = owner.logical_owner(session_id) or session_id
     from types import SimpleNamespace
     # Production physical_target(ref) reads ref.session_id; the fixture lambda takes any arg.
@@ -116,7 +119,7 @@ def ensure_session_handoff(owner, session_id: str) -> dict | None:
             "message_uid": message_uid,
             "timestamp": time.time(),
         }
-        db._insert_message_rows(conn, physical, [message], prune_checkpoints=False)
+        _insert_message_rows(db, conn, physical, [message], prune_checkpoints=False)
         conn.execute("INSERT OR REPLACE INTO state_meta(key,value) VALUES(?,?)",
                      (_record_key(logical, epoch), json.dumps(record)))
         conn.execute("INSERT OR REPLACE INTO state_meta(key,value) VALUES(?,?)",
