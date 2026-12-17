@@ -167,10 +167,10 @@ def _user_history_updates(message: dict[str, Any]):
         yield chunk
 
 
-def _history_replay_updates(history: list[dict[str, Any]]):
+def _history_replay_updates(history: list[dict[str, Any]], show_reasoning: bool = True):
     """Yield ACP session updates that reconstruct a persisted transcript, in order: user/assistant
-    text (with compaction ``_meta``), assistant thoughts, and tool-call start/complete pairs
-    (``todo`` results also re-emit the plan)."""
+    text (with compaction ``_meta``), assistant thoughts (unless the viewer hides reasoning), and
+    tool-call start/complete pairs (``todo`` results also re-emit the plan)."""
     active_tool_calls: dict[str, tuple[str, dict[str, Any]]] = {}
     for message in history:
         role = str(message.get("role") or "")
@@ -178,7 +178,7 @@ def _history_replay_updates(history: list[dict[str, Any]]):
             yield from _user_history_updates(message)
         elif role == "assistant":
             thought = _history_reasoning_text(message)
-            if thought:
+            if thought and show_reasoning:
                 yield acp.update_agent_thought_text(thought)
             if (chunk := _history_message_chunk(role, message)) is not None:
                 yield chunk

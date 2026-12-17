@@ -211,11 +211,13 @@ def _stdio_launch(config: dict) -> tuple:
 
 
 def _connect_inputs(server_name: str, config: dict) -> tuple[list, set]:
-    """What a connection is opened with, resolved in the current profile's scope: stdio
-    ``[command, env, cwd]``; HTTP ``[url, headers]`` after the live endpoint and the identity
+    """What a connection is opened with, resolved in the current profile's scope: an editor's ACP
+    projection ``["acp", ref, server_id]``; stdio ``[command, env, cwd]``; HTTP ``[url, headers]`` after the live endpoint and the identity
     header. The owner hashes this very list and an adopter recomputes it, so both digests are
     built from one code path. Also returns the configured header names (HTTP only), captured
     before the identity header is merged in, for the strict-redirect boundary."""
+    if config.get("transport") == "acp":
+        return ["acp", config["_acp_ref"], config["server_id"]], set()
     if "url" in config:
         url, headers = _http_endpoint(server_name, config)
         configured_header_names = {key.lower() for key in headers}

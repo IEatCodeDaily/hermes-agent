@@ -712,7 +712,8 @@ class MCPServerTask:
                 rebuild = True
                 self._auth_park = None
                 self._header_auth_park = None
-                run_transport = self._run_http if self._is_http() else self._run_stdio
+                run_transport = (self._run_acp if config.get("transport") == "acp" else
+                                 self._run_http if self._is_http() else self._run_stdio)
                 self._resolved_identity = None
                 self._reconnect_event.clear()
                 self._in_connect_attempt = True
@@ -1231,6 +1232,15 @@ class MCPServerTask:
             timeout=timeout,
             strict_redirect_headers=strict_redirect_headers,
         )
+
+    async def _run_acp(self, config: dict):
+        """An editor-hosted server over its ACP projection: no local process, no URL, one peer."""
+        from acp_adapter.mcp_tunnel import acp_transport  # health: allow PLC0415 -- the ACP SDK must not load on CLI startup
+        inputs, _ = _connect_inputs(self.name, config)
+        self._resolved_identity = _registration._identity_digest(inputs)
+        return await self._serve_transport(
+            acp_transport(config["_acp_ref"], config["server_id"]), "ACP",
+            float(config.get("connect_timeout", _DEFAULT_CONNECT_TIMEOUT)))
 
     async def _run_stdio(self, config: dict):
         from tools.context import require_host_feature  # health: allow PLC0415 -- avoid tools.context cycle

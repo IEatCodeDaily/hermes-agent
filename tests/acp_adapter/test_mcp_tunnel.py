@@ -63,7 +63,7 @@ async def test_server_authority_and_fingerprint_do_not_depend_on_projection_toke
     with pytest.raises((ValueError, ConnectionError)):
         resolve_projection(a[0]['_acp_ref'], 'foreign')
     from gateway.session_local_mcp import attach_editor_mcp
-    from hermes_state_runtime import RuntimeStoreError
+    from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
     import json
     authority = SimpleNamespace()
     policy = SimpleNamespace(editor_mcp_json=json.dumps({'scope': 'session-one', 'fingerprint': fingerprint(wire)}))
@@ -113,7 +113,7 @@ async def test_sent_tool_failure_is_reported_once_not_replayed():
 
 
 def test_native_handler_does_not_retry_acp_calls(monkeypatch):
-    from tools import mcp_tool_handlers as handlers
+    from tools.mcp import handlers
     calls, recovered = [], []
 
     def fail(*args, **kwargs):
@@ -125,6 +125,33 @@ def test_native_handler_does_not_retry_acp_calls(monkeypatch):
         'write', None, 30, [lambda *args: recovered.append(True)], lambda exc: None)
     assert calls == ['sent'] and recovered == []
     assert 'invalid or expired session' in result
+
+
+@pytest.mark.asyncio
+async def test_connection_and_adopter_identities_are_bound_to_the_projection():
+    """Route and adopter identities carry the projection reference: two peers naming the same
+    serverId are never one live connection, and a borrower resolves the owner's exact digest."""
+    from acp_adapter.mcp_tunnel import ProjectionMCP
+    from tools.mcp import handlers
+    from tools.mcp.transport import _connect_inputs
+
+    first = ProjectionMCP(SimpleNamespace())
+    second = ProjectionMCP(SimpleNamespace())
+    wire = [{'type': 'acp', 'name': 'editor', 'serverId': 'editor'}]
+
+    def config(spec):
+        return {'transport': 'acp', '_acp_ref': spec['_acp_ref'], 'server_id': spec['serverId']}
+
+    a, b = (config(spec) for spec in (first.bind(wire)[0], second.bind(wire)[0]))
+    try:
+        assert handlers._connection_identity(a) == ('acp', a['_acp_ref'], 'editor')
+        assert handlers._connection_identity(a) != handlers._connection_identity(b)
+        assert _connect_inputs('editor', a)[0] == ['acp', a['_acp_ref'], 'editor']
+        assert handlers._adopter_identity_digest('editor', a) == handlers._identity_digest(['acp', a['_acp_ref'], 'editor'])
+        assert handlers._adopter_identity_digest('editor', a) != handlers._adopter_identity_digest('editor', b)
+    finally:
+        await first.aclose()
+        await second.aclose()
 
 
 @pytest.mark.asyncio

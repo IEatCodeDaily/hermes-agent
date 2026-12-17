@@ -410,6 +410,11 @@ def _dispatch(server_name: str, server: Any, op: str, call, tool_timeout: float,
     except InterruptedError:
         return tool_error("MCP call interrupted: user sent a new message")
     except Exception as exc:
+        # An ACP editor already owns recovery of its MCP service. Replaying here
+        # can repeat an admitted write or accidentally invoke local OAuth flows.
+        if getattr(server, '_config', {}).get('transport') == 'acp':
+            on_final_failure(exc)
+            return tool_error(_mcp_call_failed_message(exc))
         for recover in recoverers:
             recovered = recover(server_name, exc, call_once, op)
             if recovered is not None:
@@ -1406,6 +1411,8 @@ def _connection_identity(config: dict) -> tuple:
     def _frozen(value):
         return json.dumps(value or {}, sort_keys=True, default=str)
 
+    if config.get("transport") == "acp":
+        return ("acp", config["_acp_ref"], config["server_id"])
     return (config_fingerprint(config), _frozen(config.get("env")), _frozen(config.get("headers")),
             _auth_type(config), _frozen(config.get("client_cert")), _frozen(config.get("client_key")),
             config.get("ssl_verify", True), bool(config.get("strict_redirect_headers")))
@@ -1431,7 +1438,7 @@ def _adopter_identity_digest(server_name: str, config: dict) -> str | None:
     sentinel: no connectable config, no live endpoint, or a resolver failure."""
     from tools.mcp.transport import LiveEndpointUnavailable, _connect_inputs
 
-    if "url" not in config and not config.get("command"):
+    if config.get("transport") != "acp" and "url" not in config and not config.get("command"):
         return None
     try:
         inputs, _ = _connect_inputs(server_name, config)

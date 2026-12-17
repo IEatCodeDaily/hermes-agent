@@ -294,7 +294,7 @@ def attach_editor_mcp(authority, policy, servers):
             except ConnectionError:
                 pass  # a disconnected owner can be replaced by an authorized resume
             else:
-                raise RuntimeStoreError('acp_mcp_owner_conflict')
+                raise AuthorityRefusal('acp_mcp_owner_conflict')
     borrowed[data['scope']] = json.loads(_json(servers))
 
 
