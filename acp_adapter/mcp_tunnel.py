@@ -160,7 +160,7 @@ async def acp_transport(ref, server_id):
                 # Preserve definite outer protocol rejections. This version of
                 # T3 itself flattens inner MCP errors; we cannot reconstruct them.
                 response = types.JSONRPCError(jsonrpc='2.0', id=ident, error=types.ErrorData(
-                    code=exc.code, message=exc.message))
+                    code=exc.code, message=str(exc)))  # acp's RequestError has no ``.message``
                 await incoming.send(SessionMessage(rpc_message.validate_python(
                     response.model_dump(by_alias=True, exclude_none=True))))
                 return

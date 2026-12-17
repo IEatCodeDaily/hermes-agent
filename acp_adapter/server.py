@@ -167,10 +167,10 @@ def _user_history_updates(message: dict[str, Any]):
         yield chunk
 
 
-def _history_replay_updates(history: list[dict[str, Any]]):
+def _history_replay_updates(history: list[dict[str, Any]], show_reasoning: bool = True):
     """Yield ACP session updates that reconstruct a persisted transcript, in order: user/assistant
-    text (with compaction ``_meta``), assistant thoughts, and tool-call start/complete pairs
-    (``todo`` results also re-emit the plan)."""
+    text (with compaction ``_meta``), assistant thoughts (unless the viewer hides reasoning), and
+    tool-call start/complete pairs (``todo`` results also re-emit the plan)."""
     active_tool_calls: dict[str, tuple[str, dict[str, Any]]] = {}
     for message in history:
         role = str(message.get("role") or "")
@@ -178,7 +178,7 @@ def _history_replay_updates(history: list[dict[str, Any]]):
             yield from _user_history_updates(message)
         elif role == "assistant":
             thought = _history_reasoning_text(message)
-            if thought:
+            if thought and show_reasoning:
                 yield acp.update_agent_thought_text(thought)
             if (chunk := _history_message_chunk(role, message)) is not None:
                 yield chunk
@@ -307,10 +307,11 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
         self._conn = conn
         logger.info("ACP client connected")
 
-    async def _send(self, session_id: str, update: Any, *, fail_msg: str, level: int = logging.WARNING) -> bool:
-        """``session_update`` that logs instead of raising; False on failure."""
+    async def _send(self, session_id: str, update: Any, *, fail_msg: str, level: int = logging.WARNING,
+                    **meta: Any) -> bool:
+        """``session_update`` (``meta`` = notification ``_meta``) that logs instead of raising; False on failure."""
         try:
-            await self._conn.session_update(session_id=session_id, update=update)
+            await self._conn.session_update(session_id=session_id, update=update, **meta)
             return True
         except Exception:
             logger.log(level, fail_msg, session_id, exc_info=True)
@@ -635,7 +636,9 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
         if not history:
             return
         for update in _history_replay_updates(history):
-            if not await self._send(state.session_id, update, fail_msg="Failed to replay ACP history for session %s"):
+            # Notification ``_meta.isReplay``: T3 routes it to history, never to the live turn.
+            if not await self._send(state.session_id, update, isReplay=True,
+                                    fail_msg="Failed to replay ACP history for session %s"):
                 return
 
     async def _session_response_fields(self, state: SessionState, replay_verb: str | None = None) -> dict[str, Any]:

@@ -137,8 +137,8 @@ async def test_hosted_wire_discovers_and_calls_without_a_bridge(socket_home, mon
     from acp_adapter import auth
     from acp_adapter.gateway_server import GatewayACPAgent
     from gateway.session_local_mcp import _configs, fingerprint, validate_servers
-    from tools.mcp_tool import MCPServerTask
-    from tools.mcp_tool_loop import _run_on_mcp_loop, _ensure_mcp_loop
+    from tools.mcp.connection import MCPServerTask
+    from tools.mcp.runtime import _ensure_mcp_loop, _run_on_mcp_loop
     _ensure_mcp_loop()
     from tools.registry import session_tool_scope
 

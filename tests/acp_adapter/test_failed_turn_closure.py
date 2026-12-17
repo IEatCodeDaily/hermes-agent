@@ -95,9 +95,11 @@ class _LoopbackProvider:
 class _RecordingConn:
     def __init__(self) -> None:
         self.updates: list = []
+        self.metas: list = []
 
-    async def session_update(self, session_id, update):
+    async def session_update(self, session_id, update, **meta):
         self.updates.append(update)
+        self.metas.append(meta)
 
     async def request_permission(self, *args, **kwargs):
         raise AssertionError("no tool approval expected")
@@ -324,6 +326,10 @@ def test_acp_reload_replays_the_refused_ask_and_notice_to_the_editor(acp):
     # The prior accepted exchange is still replayed.
     assert any((t or "") == "hello" for t in texts)
     assert any("Hello there." in (t or "") for t in texts)
+    # Every replayed update is marked at the notification level, so T3 keeps it out of the live turn.
+    replayed = [m for u, m in zip(reopened_conn.updates, reopened_conn.metas)
+                if getattr(u, "session_update", None) in ("user_message_chunk", "agent_message_chunk")]
+    assert replayed and all(m == {"isReplay": True} for m in replayed), reopened_conn.metas
 
 
 def test_failed_turn_boundary_is_idempotent_on_the_durable_tail_and_skips_context_overflow(tmp_path, monkeypatch):
