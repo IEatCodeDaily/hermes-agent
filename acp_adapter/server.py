@@ -121,9 +121,12 @@ def _history_message_chunk(role: str, message: dict[str, Any]) -> UserMessageChu
     if not text:
         return None
     cls, session_update = _HISTORY_CHUNK_TYPES[role]
+    meta = {"replay": True}
+    if (summary := _history_summary_meta(message, text)) is not None:
+        meta.update(summary["hermes"])
     return cls(
         session_update=session_update, content=TextContentBlock(type="text", text=text),
-        field_meta=_history_summary_meta(message, text),
+        field_meta={"hermes": meta},
     )
 
 
@@ -156,7 +159,7 @@ def _user_history_updates(message: dict[str, Any]):
             yield UserMessageChunk(
                 session_update="user_message_chunk",
                 content=TextContentBlock(type="text", text=text),
-                field_meta={"hermes": {"contentRefused": True}},
+                field_meta={"hermes": {"replay": True, "contentRefused": True}},
             )
         yield acp.update_agent_message_text(notice)
         return
