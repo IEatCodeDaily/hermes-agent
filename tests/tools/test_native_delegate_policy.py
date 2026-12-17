@@ -30,7 +30,7 @@ def parent(platform="acp"):
 @pytest.mark.parametrize("platform,source", [("acp", "cli"), ("cli", "acp")])
 def test_spawn_refused_before_config_or_children(monkeypatch, seam, platform, source):
     from gateway import session_context as sc
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     from tools.registry import registry
     from run_agent import AIAgent
     sc._SESSION_SOURCE.set(source)
@@ -49,7 +49,7 @@ def test_spawn_refused_before_config_or_children(monkeypatch, seam, platform, so
 
 
 def test_shared_child_constructor_refuses_before_runtime(monkeypatch):
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     runtime = Mock(side_effect=AssertionError("child constructor reached config"))
     monkeypatch.setattr(dt, "_get_max_spawn_depth", runtime)
     with pytest.raises(ValueError, match="disabled by policy"):
@@ -59,7 +59,7 @@ def test_shared_child_constructor_refuses_before_runtime(monkeypatch):
 
 def test_session_policy_is_pinned_and_platform_cannot_be_overridden(monkeypatch):
     from gateway import session_context as sc
-    from toolsets import native_delegate_refusal
+    from tools.toolsets import native_delegate_refusal
     p = parent("cli")
     sc._SESSION_SOURCE.set("acp")
     assert native_delegate_refusal(p)
@@ -75,8 +75,8 @@ def test_session_policy_is_pinned_and_platform_cannot_be_overridden(monkeypatch)
 
 
 def test_owned_controls_survive_all_dispatch_seams(monkeypatch):
-    from tools import delegate_tool as dt
-    from tools import delegate_tool_registry as dr
+    from agent.subagents import spawn as dt
+    from tools import registry as dr
     from tools.registry import registry
     from run_agent import AIAgent
     p = parent()
@@ -111,7 +111,7 @@ def test_owned_controls_survive_all_dispatch_seams(monkeypatch):
 
 
 def test_standalone_spawn_reaches_unchanged_validation(monkeypatch):
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     monkeypatch.setattr(dt, "_load_config", dict)
     result = json.loads(dt.delegate_task(tasks=[], parent_agent=parent("cli")))
     assert "disabled by policy" not in result.get("error", "")
@@ -122,7 +122,7 @@ def test_standalone_spawn_reaches_unchanged_validation(monkeypatch):
 def test_gateway_hosted_process_denies_spawn_on_every_platform(monkeypatch, seam):
     """The process latch is the policy: any platform, and parent_agent=None, are refused."""
     from gateway import session_context as sc
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     from tools.registry import registry
     from run_agent import AIAgent
     monkeypatch.setattr(sc, "_session_context_engaged", True)
@@ -142,7 +142,7 @@ def test_gateway_hosted_process_denies_spawn_on_every_platform(monkeypatch, seam
 
 def test_gateway_hosted_child_constructor_refuses(monkeypatch):
     from gateway import session_context as sc
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     monkeypatch.setattr(sc, "_session_context_engaged", True)
     runtime = Mock(side_effect=AssertionError("child constructor reached config"))
     monkeypatch.setattr(dt, "_get_max_spawn_depth", runtime)
@@ -153,7 +153,7 @@ def test_gateway_hosted_child_constructor_refuses(monkeypatch):
 
 def test_gateway_hosted_schema_is_control_only(monkeypatch):
     from gateway import session_context as sc
-    from toolsets import native_delegate_control_tools, native_delegate_refusal
+    from tools.toolsets import native_delegate_control_tools, native_delegate_refusal
     monkeypatch.setattr(sc, "_session_context_engaged", True)
     p = parent("cli")
     assert native_delegate_refusal(p)
@@ -166,9 +166,10 @@ def test_gateway_hosted_schema_is_control_only(monkeypatch):
 
 def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(monkeypatch):
     import model_tools
-    from tools import delegate_tool as dt, tool_search as ts
+    from agent.subagents import spawn as dt
+    from tools import deferral as ts
     from tools.registry import registry
-    from toolsets import session_disabled_toolsets
+    from tools.toolsets import session_disabled_toolsets
     from agent.agent_init import _load_tools
     monkeypatch.setattr("hermes_cli.left_core_migration.recover_at_startup", lambda **kw: None)
     monkeypatch.setattr("hermes_cli.plugins.discover_plugins", lambda: None)
@@ -189,11 +190,12 @@ def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(mon
         raw = model_tools.get_tool_definitions(enabled_toolsets=["delegation", "mcp-policy-fixture"], disabled_toolsets=p.disabled_toolsets, quiet_mode=True, skip_tool_search_assembly=True)
         assert "delegate_task" not in {d["function"]["name"] for d in raw}
         assert editor in {d["function"]["name"] for d in raw}
-        described, _ = model_tools._dispatch_bridge_tool("tool_describe", {"names": ["delegate_task"]}, p.enabled_toolsets + ["mcp-policy-fixture"], p.disabled_toolsets)
+        from tools.calls import _dispatch_bridge_tool
+        described, _ = _dispatch_bridge_tool("tool_describe", {"names": ["delegate_task"]}, p.enabled_toolsets + ["mcp-policy-fixture"], p.disabled_toolsets)
         assert "Spawn subagents" not in described
         assert "\"tasks\"" not in described
         assert registry.dispatch(editor, {}, parent_agent=p) == "editor-ok"
-        from tools.mcp_tool_agent import _drop_session_tools, _resolve_refresh_toolsets
+        from agent.tool_snapshot import _drop_session_tools, _resolve_refresh_toolsets
         stale = [{"type": "function", "function": dt.DELEGATE_TASK_SCHEMA},
                  {"type": "function", "function": {"name": editor}}]
         refreshed, names = _drop_session_tools(p, stale, {"delegate_task", editor})
@@ -209,8 +211,8 @@ def test_discovery_control_only_and_deferred_catalog_cannot_redisclose_spawn(mon
 def test_public_refresh_preserves_control_slot_and_enforces_same_name_policy(monkeypatch, stale_spawn, late_tool):
     from copy import deepcopy
     import model_tools
-    from tools import delegate_tool as dt
-    from tools import mcp_tool_agent as ma
+    from agent.subagents import spawn as dt
+    from agent import tool_snapshot as ma
     from tools.registry import registry
 
     def definition(name, description="original"):
@@ -241,8 +243,8 @@ def test_public_refresh_preserves_control_slot_and_enforces_same_name_policy(mon
 
 
 def test_orchestrator_cannot_regain_policy_disabled_delegation():
-    from tools.delegate_tool_toolsets import _resolve_child_toolsets
-    from toolsets import native_delegate_refusal
+    from agent.subagents.toolsets import _resolve_child_toolsets
+    from tools.toolsets import native_delegate_refusal
     p = parent()
     assert native_delegate_refusal(p)
     enabled, disabled = _resolve_child_toolsets(p, ["delegation"], "orchestrator")

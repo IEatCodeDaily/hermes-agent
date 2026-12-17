@@ -104,6 +104,33 @@ def _drive_post_tool(agent: SimpleNamespace) -> None:
     )
 
 
+def test_idle_uses_pre_stamp_gap_despite_fresh_turn_stamp():
+    """The lease stamps `_last_activity_ts` at turn entry, before the idle check runs: the
+    check must consume the gap captured pre-stamp, not re-derive ~0 from the stamped clock."""
+    labels: list = []
+    agent = _agent(labels)
+    agent.compression_idle_compact_after_seconds = 900
+    agent._pre_turn_idle_gap_seconds = 3_600  # captured before the turn-entry stamp
+    agent._last_activity_ts = time.time()  # lease already stamped at turn entry
+
+    with pytest.raises(_CompressionReached):
+        _idle_compaction(agent, _outcome(_messages()), "sys", "current ask", "task")
+
+    assert labels == ["idle"]
+
+
+def test_idle_falls_back_to_clock_math_without_pre_stamp_gap():
+    labels: list = []
+    agent = _agent(labels)
+    agent.compression_idle_compact_after_seconds = 60
+    agent._last_activity_ts = time.time() - 3_600  # no lease ran; clock math must still work
+
+    with pytest.raises(_CompressionReached):
+        _idle_compaction(agent, _outcome(_messages()), "sys", "current ask", "task")
+
+    assert labels == ["idle"]
+
+
 @pytest.mark.parametrize(
     ("drive", "expected_label"),
     [
@@ -121,3 +148,19 @@ def test_automatic_caller_passes_its_trigger_label(drive, expected_label):
         drive(_agent(labels))
 
     assert labels == [expected_label]
+
+
+def test_preflight_reads_the_cooldown_after_a_moved_route_clears_it(monkeypatch):
+    """Preflight checks the compression route before it reads the failure cooldown: a route move clears
+    the previous summariser's cooldown, so the same pass compresses with the replacement."""
+    import agent.turn_preflight as tp
+    labels: list = []
+    agent = _agent(labels)
+    cooldown = {"active": True}
+    agent.context_compressor.get_active_compression_failure_cooldown = (
+        lambda: {"remaining_seconds": 290.0} if cooldown["active"] else None)
+    monkeypatch.setattr(tp, "ensure_compression_feasibility_checked",
+                        lambda _agent, _tokens: cooldown.update(active=False))
+    with pytest.raises(_CompressionReached):
+        _drive_pre_api(agent)
+    assert labels == ["pre_api"]

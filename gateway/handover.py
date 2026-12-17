@@ -232,6 +232,11 @@ def spawn_successor() -> Optional[subprocess.Popen]:
     try:
         proc = subprocess.Popen(
             full_argv, env={**os.environ, **successor_env()},
+            # Own session/group: green must survive blue's stop() interrupt phase, which
+            # group-kills the runner's process tree (start_new_session matches the restart
+            # watcher and process-registry children). Still inside systemd's cgroup, so
+            # KillMode applies at unit stop; NOTIFY_SOCKET and stdio stay inherited.
+            start_new_session=True,
         )
     except OSError as exc:
         run_logger.error("Blue-green handover: failed to spawn successor: %s", exc)

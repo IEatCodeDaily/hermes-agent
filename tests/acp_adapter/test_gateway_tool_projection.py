@@ -38,6 +38,23 @@ def replay():
     return list(_history_replay_updates(history))
 
 
+def test_replay_chunks_carry_hermes_replay_meta():
+    from acp_adapter.server import COMPRESSED_SUMMARY_METADATA_KEY
+    history = [
+        {'role': 'assistant', 'content': 'plain replayed text'},
+        {'role': 'user', 'content': 'refused ask', 'display_kind': 'content_refused'},
+        {'role': 'assistant', 'content': 'summary text', COMPRESSED_SUMMARY_METADATA_KEY: True},
+    ]
+    by_text = {}
+    for update in _history_replay_updates(history):
+        text = getattr(getattr(update, 'content', None), 'text', '')
+        if text:
+            by_text[text] = update.field_meta
+    assert by_text['plain replayed text'] == {'hermes': {'replay': True}}
+    assert by_text['refused ask'] == {'hermes': {'replay': True, 'contentRefused': True}}
+    assert by_text['summary text'] == {'hermes': {'replay': True, 'compactionSummary': True}}
+
+
 @pytest.mark.asyncio
 async def test_live_tool_events_project_exactly_like_replay():
     updates = await live(agent())

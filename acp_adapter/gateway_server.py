@@ -40,23 +40,23 @@ def _client_wants_state_update(params):
     return False
 
 
-async def _rename_t3_thread(title):
+async def _rename_t3_thread(title, environ):
     """Mirror a session title onto the calling T3 Code thread; no-op outside T3. T3 drops ACP
     ``session_info_update`` titles, but gives each ACP agent a thread-bound MCP credential
     (``T3_ACP_MCP_*``) and a CLI caller for it (``T3_ACP_MCP_NODE acp-mcp-call``)."""
-    node = os.environ.get("T3_ACP_MCP_NODE")
+    node = environ.get("T3_ACP_MCP_NODE")
     # A title naming T3's own instruction wrapper says nothing about the work; never mirror it.
     if "t3_code_instructions" in title or title.lower().startswith("t3 code interaction"):
         return
-    if not (node and os.environ.get("T3_ACP_MCP_ENDPOINT") and os.environ.get("T3_ACP_MCP_AUTHORIZATION")):
+    if not (node and environ.get("T3_ACP_MCP_ENDPOINT") and environ.get("T3_ACP_MCP_AUTHORIZATION")):
         return
     import json
-    entry = os.environ.get("T3_ACP_MCP_ENTRYPOINT")
+    entry = environ.get("T3_ACP_MCP_ENTRYPOINT")
     argv = [node, *([entry] if entry else []), "acp-mcp-call", "t3_thread_update",
             json.dumps({"action": "rename", "title": title})]
     try:
         proc = await asyncio.create_subprocess_exec(
-            *argv, env={**os.environ, "ELECTRON_RUN_AS_NODE": "1"},
+            *argv, env={**os.environ, **environ, "ELECTRON_RUN_AS_NODE": "1"},
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         _, err = await asyncio.wait_for(proc.communicate(), 30)
         if proc.returncode:
@@ -68,9 +68,9 @@ async def _rename_t3_thread(title):
 _rename_tasks = set()
 
 
-def _spawn_rename(title):
+def _spawn_rename(title, environ):
     """Fire-and-forget ``_rename_t3_thread``; the set keeps the task alive until it finishes."""
-    task = asyncio.get_running_loop().create_task(_rename_t3_thread(title))
+    task = asyncio.get_running_loop().create_task(_rename_t3_thread(title, environ))
     _rename_tasks.add(task)
     task.add_done_callback(_rename_tasks.discard)
 
@@ -183,6 +183,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         self._titles = {}
         # Session -> the mode (edit approval policy) the editor was last shown (``current_mode_update``).
         self._modes = {}
+        # Session -> the settings the editor's ``configOptions`` last showed (``config_option_update``).
+        self._configs = {}
         # Session -> the owner's latest usage dict (``session.usage`` / ``session.stats``).
         self._usage = {}
         self._background = set()
@@ -277,7 +279,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 logger.info("ACP session %s not re-attached after reconnect", session_id, exc_info=True)
                 self._snapshots.pop(session_id, None)
                 continue
-            await self._adopt(session_id, snapshot)
+            await self._adopt(session_id, snapshot, client=gateway)
             # Before this session's cards are offered again: until ``_client`` returns, ``self._gateway`` is
             # not this connection, so a card answered while the request is out would lose its answer.
             await self._request_live_reasoning(gateway, session_id)
@@ -285,7 +287,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 self._permission(session_id, pending)
             await self._notify_unknown(session_id)
 
-    async def _adopt(self, session_id, snapshot, resumes=None):
+    async def _adopt(self, session_id, snapshot, resumes=None, client=None):
         """Install a fresh ``session.resume`` snapshot as a session's projection: every install (create, load,
         fork, a control's refresh, reconnect, replay gap) goes through here.
 
@@ -297,7 +299,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             if resumes is not None:
                 self._adopted[session_id] = resumes
             self._changed.notify_all()
-        await self._project_mode(session_id, self._editor_id(session_id), snapshot.get("info") or {})
+        await self._project_mode(session_id, self._editor_id(session_id), snapshot.get("info") or {}, client=client)
         # A fresh adopt is a state boundary for opted-in editors: running if the snapshot shows a
         # started turn (ours or a queued admission's), idle otherwise, with the live roster.
         started = next((row for row in snapshot.get("pending", []) if row.get("status") == "started"), None)
@@ -314,7 +316,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         the session's: a viewer that hides reasoning later turns it off until the editor attaches again."""
         try:
             import os
-            value = "0" if os.environ.get("HERMES_ACP_SHOW_REASONING", "1").lower() in {"0", "false", "off"} else "1"
+            value = "0" if self._environ.get("HERMES_ACP_SHOW_REASONING", "1").lower() in {"0", "false", "off"} else "1"
             await client.rpc("config.set", session_id=session_id, key="show_reasoning", value=value, _timeout=10)
         except Exception:
             # Boundary: a display flag must not fail the attach (a refusal, a lost connection, or no answer
@@ -421,40 +423,27 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
     async def _session_fields(self, session_id, info, editor_id):
         """Main's new/load/resume/fork reply fields (model picker, modes, provenance ``_meta``); the
         command list and context indicator follow once the reply is queued, as main scheduled them."""
-        from acp_adapter.gateway_session_meta import model_state, provenance_meta, session_modes
-        from acp_adapter.modes import MODE_TO_EDIT_APPROVAL_POLICY
+        from acp_adapter.gateway_session_meta import model_state, provenance_meta, session_config_options, session_modes
+        from acp_adapter.modes import EDIT_APPROVAL_POLICY_CONFIG_ID, MODE_TO_EDIT_APPROVAL_POLICY
         title = info.get("title")
         if isinstance(title, str) and title.strip():
             self._titles[session_id] = title
         models = await asyncio.to_thread(model_state, info)
-        meta = await asyncio.to_thread(provenance_meta, self._home / "state.db", editor_id, session_id)
+        meta = await asyncio.to_thread(provenance_meta, self._home, editor_id, session_id)
+        mode = self._modes.setdefault(session_id, session_modes(info).current_mode_id)
+        options = await session_config_options(self._gateway, session_id, models, info, mode)
+        # ``_adopt`` seeded the mode from the snapshot: a change the pump projected since is what the reply shows.
+        policy = MODE_TO_EDIT_APPROVAL_POLICY[self._modes[session_id]]
+        modes = session_modes({"edit_approval_policy": policy})
+        for option in options:
+            if option.id == EDIT_APPROVAL_POLICY_CONFIG_ID:
+                option.current_value = policy
         if self._conn:
             task = asyncio.get_running_loop().create_task(self._after_attach(session_id, editor_id))
             self._background.add(task)
             task.add_done_callback(self._background.discard)
-        # ``_adopt`` seeded the mode from the snapshot: a change the pump projected since is what the reply shows.
-        modes = session_modes({"edit_approval_policy": MODE_TO_EDIT_APPROVAL_POLICY[self._modes.setdefault(
-            session_id, session_modes(info).current_mode_id)]})
         return {"models": models, "modes": modes, "field_meta": meta,
-                "config_options": await self._reasoning_options(session_id)}
-
-
-    async def _reasoning_options(self, session_id):
-        """Expose the owner's existing per-session reasoning setting through ACP."""
-        from acp.schema import SessionConfigOptionSelect, SessionConfigSelectOption
-        current = await (await self._client()).rpc("config.get", session_id=session_id, key="reasoning")
-        return [SessionConfigOptionSelect(
-            id="reasoning", name="Thinking level", category="thought_level", type="select",
-            current_value=current["value"],
-            options=[SessionConfigSelectOption(value=v, name=v.title())
-                     for v in ("none", "minimal", "low", "medium", "high", "xhigh")])]
-
-    async def _set_reasoning_option(self, session_id, value):
-        if value not in ("none", "minimal", "low", "medium", "high", "xhigh"):
-            raise GatewayClientError("invalid_params")
-        await (await self._client()).rpc("config.set", session_id=session_id,
-                                        key="reasoning", value=value, scope="session")
-        return await self._reasoning_options(session_id)
+                "config_options": options}
 
     async def _after_attach(self, session_id, editor_id):
         from acp_adapter.gateway_session_meta import available_commands_update
@@ -484,7 +473,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         client = await self._client()
         from acp_adapter.catalog import logical_session_id
         from hermes_cli.gateway_client import GatewayRPCError
-        session_id = await asyncio.to_thread(logical_session_id, self._home / "state.db", held_id)
+        session_id = await asyncio.to_thread(logical_session_id, self._home, held_id)
         # The latest load names the id this editor addresses the conversation by.
         self._aliases = {held: sid for held, sid in self._aliases.items() if sid != session_id}
         if session_id != held_id:
@@ -521,7 +510,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             # The editor replays the live transcript in stored order, as main's ACP did; archived rows
             # (summarized away by a compression) are display-only.
             live = sorted((m for m in snapshot["messages"] if not m.get("archived")), key=lambda m: m.get("row_id") or 0)
-            for update in _history_replay_updates(live):
+            for update in _history_replay_updates(live, show_reasoning=(
+                    self._environ.get("HERMES_ACP_SHOW_REASONING", "1").lower() not in {"0", "false", "off"})):
                 await self._conn.session_update(session_id=held_id, update=update)
         for pending in snapshot.get("prompts", []):
             self._permission(session_id, pending)
@@ -701,8 +691,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             options = [PermissionOption(option_id="allow_once", kind="allow_once",
                                         name=t("cli.model.choice_switch_anyway")),
                        PermissionOption(option_id="deny", kind="reject_once", name=t("cli.model.choice_cancel"))]
-            response = await self._conn.request_permission(session_id=self._editor_id(session_id),
-                                                           tool_call=tool_call, options=options)
+            response = await self._ask_card(self._editor_id(session_id), tool_call, options)
             return isinstance(response.outcome, AllowedOutcome) and response.outcome.option_id == "allow_once"
         return confirm
 
@@ -724,49 +713,73 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
 
     @gateway_errors
     async def set_config_option(self, config_id, session_id, value=None, **kwargs):
-        """Accepted so editors do not fail on their own config writes, as main did; only the edit
-        approval policy has a meaning here, and it is the same owner setting the modes select."""
+        """The pickers ``config_options`` advertises: the edit mode is the modes select's owner setting,
+        the model ``set_session_model``'s pick, the effort the owner's ``reasoning`` mutation (``default``
+        = ``/reasoning reset``), and the tier its session-scoped speed setting.
+        Another id is accepted so editors do not fail on their own config writes,
+        as main did. The reply is the full list, read back from the owner."""
         from acp.schema import SetSessionConfigOptionResponse
+        from acp_adapter.gateway_session_meta import (
+            REASONING_CONFIG_ID, SERVICE_TIER_CONFIG_ID, SERVICE_TIER_LABELS, current_mode, model_state,
+            reasoning_choices, session_config_options,
+        )
         from acp_adapter.modes import EDIT_APPROVAL_POLICY_CONFIG_ID, EDIT_APPROVAL_POLICY_TO_MODE
-        session_id = self._held_session(session_id)
-        if config_id == "reasoning":
-            return SetSessionConfigOptionResponse(config_options=await self._set_reasoning_option(session_id, value))
+        editor_id, session_id = session_id, self._held_session(session_id)
         if config_id == EDIT_APPROVAL_POLICY_CONFIG_ID:
             if value not in EDIT_APPROVAL_POLICY_TO_MODE:
                 raise GatewayClientError("invalid_params")
             await self._set_edit_policy(session_id, value)
-        return SetSessionConfigOptionResponse(config_options=[])
+        elif config_id == "model":
+            if not isinstance(value, str):
+                raise GatewayClientError("invalid_params")
+            await self.set_session_model(model_id=value, session_id=editor_id)
+        elif config_id == REASONING_CONFIG_ID:
+            if value not in reasoning_choices():
+                raise GatewayClientError("invalid_params")
+            await self._idle_control(session_id, "reasoning", {"effort": None if value == "default" else value},
+                                     "Reasoning effort")
+        elif config_id == SERVICE_TIER_CONFIG_ID:
+            if not isinstance(value, str) or value not in SERVICE_TIER_LABELS:
+                raise GatewayClientError('invalid_params')
+            self._unacked.pop(session_id, None)
+            await (await self._client()).rpc('config.set', session_id=session_id, key='fast', value=value)
+        info = await (await self._client()).rpc("session.info", session_id=session_id)
+        models = await asyncio.to_thread(model_state, info)
+        return SetSessionConfigOptionResponse(config_options=await session_config_options(
+            self._gateway, session_id, models, info, self._modes.get(session_id) or current_mode(info)))
 
     async def _set_edit_policy(self, session_id, policy):
-        """The owner's ``edit_policy`` mutation (revision-fenced, idle sessions only, like a model pick);
-        every surface attached to the session reads the committed policy from ``session.info``."""
+        """The owner's ``edit_policy`` mutation; every surface attached to the session reads the
+        committed policy from ``session.info``."""
         from acp_adapter.modes import EDIT_APPROVAL_POLICY_TO_MODE
+        await self._idle_control(session_id, "edit_policy", {"policy": policy}, "Mode")
+        self._modes[session_id] = EDIT_APPROVAL_POLICY_TO_MODE[policy]
+
+    async def _idle_control(self, session_id, operation, payload, label):
+        """A revision-fenced owner mutation that applies to idle sessions only, like a model pick."""
         client = await self._client()
-        payload = {"policy": policy}
         self._unacked.pop(session_id, None)
         try:
-            await self._mutations.apply(client, session_id, "edit_policy", payload)
+            await self._mutations.apply(client, session_id, operation, payload)
         except GatewayClientError as exc:
             if str(exc) not in {"session_busy", "unknown_execution"}:
                 raise
             # Named in the transcript (as a deferred model pick is) and the reply: a running turn ends on its
             # own, a lost one (unknown_execution) blocks every control until it is resolved or discarded.
-            text = ("Mode changes apply when the session is idle; try again after this turn."
-                    if str(exc) == "session_busy" else "Mode changes wait for the lost turn: "
+            text = (f"{label} changes apply when the session is idle; try again after this turn."
+                    if str(exc) == "session_busy" else f"{label} changes wait for the lost turn: "
                     + self._unknown_recovery(session_id, submitted=False).removeprefix("unknown_execution: "))
             if self._conn:
-                with suppress(Exception):
-                    await self._conn.session_update(session_id=self._editor_id(session_id),
-                                                    update=acp.update_agent_message_text(text + "\n"))
-            raise request_error(exc, session_id, recovery=text) from exc
-        self._mutations.acknowledge(session_id, "edit_policy", payload)
-        self._modes[session_id] = EDIT_APPROVAL_POLICY_TO_MODE[policy]
+                await self._conn.session_update(session_id=self._editor_id(session_id),
+                                                update=acp.update_agent_message_text(text + "\n"))
+            raise acp.RequestError(-32603, text) from exc
+        self._mutations.acknowledge(session_id, operation, payload)
 
     @gateway_errors
     async def list_sessions(self, cursor=None, cwd=None, **kwargs):
         from acp.schema import ListSessionsResponse, SessionInfo
         from acp_adapter.catalog import catalog_sessions
-        rows = await asyncio.to_thread(catalog_sessions, self._home / "state.db", cwd)
+        rows = await asyncio.to_thread(catalog_sessions, self._home, cwd)
         if cursor:
             index = next((i for i, row in enumerate(rows) if row["session_id"] == cursor), None)
             rows = [] if index is None else rows[index + 1:]
@@ -1281,18 +1294,43 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         await self._project_title(sid, editor_id, payload.get("title"))
         await self._project_mode(sid, editor_id, payload)
 
-    async def _project_mode(self, sid, editor_id, payload):
+    async def _project_mode(self, sid, editor_id, payload, client=None):
         """Another surface's ``edit_policy`` change (its ``session.info``) as ``current_mode_update``."""
         from acp_adapter.modes import EDIT_APPROVAL_POLICY_TO_MODE
         mode = EDIT_APPROVAL_POLICY_TO_MODE.get(payload.get("edit_approval_policy"))
         # A session's first (its attach's snapshot) seeds silently: the attach's reply shows it.
-        if mode is None or self._modes.setdefault(sid, mode) == mode:
+        if mode is not None and self._modes.setdefault(sid, mode) != mode:
+            self._modes[sid] = mode
+            if self._conn:
+                from acp.schema import CurrentModeUpdate  # ``acp`` does not re-export ``update_current_mode``
+                await self._conn.session_update(session_id=editor_id, update=CurrentModeUpdate(
+                    session_update="current_mode_update", current_mode_id=mode))
+        await self._project_config(sid, editor_id, payload, client=client)
+
+    async def _project_config(self, sid, editor_id, payload, client=None):
+        """Zed draws its pickers only from ``configOptions`` once an agent sends them (it then ignores
+        ``current_mode_update``), so a mode, model, effort or tier change from another surface resends
+        the full list. A partial ``session.info`` keeps what it omits."""
+        from acp_adapter.gateway_session_meta import current_mode, model_state, session_config_options
+        fields = ("model", "provider", "reasoning_effort")
+        if not any(key in payload for key in (*fields, "edit_approval_policy", "service_tier")):
             return
-        self._modes[sid] = mode
-        if self._conn:
-            from acp.schema import CurrentModeUpdate  # ``acp`` does not re-export ``update_current_mode``
-            await self._conn.session_update(session_id=editor_id, update=CurrentModeUpdate(
-                session_update="current_mode_update", current_mode_id=mode))
+        seen = self._configs.get(sid)
+        shown = {**(seen or {}), **{key: payload[key] for key in fields if key in payload},
+                 "mode": self._modes.get(sid) or current_mode(payload)}
+        if seen == shown and "service_tier" not in payload:
+            return  # an equal observation must not take over from a build still running for it
+        self._configs[sid] = shown
+        # Seeded silently like the mode: the attach's reply carries the options.
+        if seen is None or not self._conn:
+            return
+        from acp.schema import ConfigOptionUpdate
+        models = await asyncio.to_thread(model_state, shown)
+        options = await session_config_options(client or self._gateway, sid, models, shown, shown["mode"])
+        if self._configs.get(sid) is not shown:
+            return  # a newer projection (an event or ``_adopt``) replaced it during the build and sends its own
+        await self._conn.session_update(session_id=editor_id, update=ConfigOptionUpdate(
+            session_update="config_option_update", config_options=options))
 
     async def _project_usage(self, sid, editor_id, stats):
         """The owner's usage dict: kept for the turn's ``PromptResponse.usage``, shown as ``usage_update``."""
@@ -1310,7 +1348,19 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         if self._conn:
             from acp_adapter.gateway_session_meta import title_update
             await self._conn.session_update(session_id=editor_id, update=title_update(title))
-        _spawn_rename(title)
+        _spawn_rename(title, getattr(self, "_environ", os.environ))
+
+    async def _ask_card(self, editor_id, tool_call, options):
+        """Raise a permission card and close it once it settles. A prompt answered elsewhere (another
+        viewer, the approval or clarify timeout) cancels this wait; the card then closes as ``failed``
+        too, or the editor keeps a pending card whose buttons answer a request already gone."""
+        try:
+            response = await self._conn.request_permission(session_id=editor_id, tool_call=tool_call, options=options)
+        except asyncio.CancelledError:
+            await self._close_card(editor_id, tool_call, options, None)
+            raise
+        await self._close_card(editor_id, tool_call, options, response)
+        return response
 
     def _permission(self, session_id, prompt):
         answer = {"approval": self._answer_permission, "clarify": self._answer_clarify}.get(prompt.get("kind"))
@@ -1344,9 +1394,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                     ELICITATION_METHOD, build_clarify_elicitation(editor_id, prompt)))
             else:
                 tool_call, options, answers = build_clarify_permission(prompt)
-                response = await self._conn.request_permission(
-                    session_id=editor_id, tool_call=tool_call, options=options)
-                await self._close_card(editor_id, tool_call, options, response)
+                response = await self._ask_card(editor_id, tool_call, options)
                 # A dismissed card (also what ACP answers for the editor's own Stop) is the Skip a
                 # form decline sends; only an unknown option id is no answer.
                 answer = (answers.get(response.outcome.option_id)
@@ -1377,9 +1425,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 tool_call = build_acp_edit_tool_call(EditProposal(**prompt['edit']))
             else:
                 tool_call = _build_permission_tool_call(prompt.get('command', ''), prompt.get('description', ''))
-            response = await self._conn.request_permission(session_id=self._editor_id(session_id),
-                tool_call=tool_call, options=options)
-            await self._close_card(self._editor_id(session_id), tool_call, options, response)
+            response = await self._ask_card(self._editor_id(session_id), tool_call, options)
             # Transport loss/cancel is not a denial: the canonical waiter belongs
             # to the execution and may still be answered by another viewer.
             if not isinstance(response.outcome, AllowedOutcome):

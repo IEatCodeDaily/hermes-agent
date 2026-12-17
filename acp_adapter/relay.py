@@ -97,7 +97,7 @@ class Relay:
                  stdout_fd: int = 1, reconnect_seconds: float = 300.0):
         env = os.environ if environ is None else environ
         self.header = _frame({"hermes_acp_relay": HEADER_VERSION, "cwd": os.getcwd(),
-                              "env": {k: v for k, v in env.items() if k.startswith("HERMES_")}})
+                              "env": {k: v for k, v in env.items() if k.startswith(("HERMES_", "T3_ACP_MCP_"))}})
         self.path, self.sock, self.first = path, None, sock
         self.stdin_fd, self.stdout_fd = stdin_fd, stdout_fd
         self.reconnect_seconds = reconnect_seconds

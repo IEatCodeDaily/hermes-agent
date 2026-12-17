@@ -93,7 +93,7 @@ class HostedACPServer:
                     or header['hermes_acp_relay'] != HEADER_VERSION:
                 raise ValueError('Unsupported ACP handshake')
             env, cwd = header.get('env'), header.get('cwd')
-            if not isinstance(env, dict) or not all(isinstance(k, str) and k.startswith('HERMES_')
+            if not isinstance(env, dict) or not all(isinstance(k, str) and k.startswith(('HERMES_', 'T3_ACP_MCP_'))
                     and isinstance(v, str) and '\0' not in v for k, v in env.items()):
                 raise ValueError('Invalid ACP environment')
             if not isinstance(cwd, str) or not os.path.isabs(cwd) or '\0' in cwd:
