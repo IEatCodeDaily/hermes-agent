@@ -136,6 +136,10 @@ class GatewayReplyMixin:
         # leading whitespace: ``text.startswith(streamed)`` misses, but the answer is already on screen.
         if (head := streamed.strip()) and text.startswith(head):
             return text[len(head):]
+        # An older or non-local owner may prepend a display header (e.g. show_reasoning's block)
+        # separated by a blank line; only what follows the streamed answer is new.
+        if head and (idx := text.rfind("\n\n" + head)) >= 0:
+            return text[idx + 2 + len(head):]
         return "\n\n" + text
 
     async def _close_card(self, editor_id, tool_call, options, response):

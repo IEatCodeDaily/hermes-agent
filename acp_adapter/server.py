@@ -14,6 +14,7 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Deque, Optional
+from uuid import uuid4
 
 import acp
 from acp.schema import (
@@ -148,6 +149,49 @@ def _content_refused_notice(message: dict[str, Any]) -> str | None:
     return notice if isinstance(notice, str) and notice.strip() else CONTENT_REFUSED_NOTICE
 
 
+_CLIENT_META_NAMESPACES = ("hermes-agent", "hermes")
+HISTORY_REPLAY_CAPABILITY_META = {"hermes-agent": {"historyReplayOptOut": True}}
+
+
+def _client_skips_history_replay(meta: Any) -> bool:
+    """True when ``clientCapabilities._meta`` opts out of ``session/load``/``resume`` history
+    replay (e.g. ``{"hermes-agent": {"historyReplay": False}}`` or
+    ``{"hermes": {"skipHistoryReplay": True}}``). Spec clients omit it and keep full replay."""
+    if not isinstance(meta, dict):
+        return False
+    for namespace in _CLIENT_META_NAMESPACES:
+        entry = meta.get(namespace)
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("historyReplay") is False or entry.get("skipHistoryReplay") is True:
+            return True
+    return False
+
+
+def _should_replay_history(client_skip: bool, request_meta: dict[str, Any]) -> bool:
+    """Whether ``session/load`` or ``session/resume`` should stream transcript history.
+
+    Per-request ``_meta`` overrides the connection-level ``initialize`` default so a client
+    that maintains its own persistent view can skip replay by default yet request a one-off
+    replay (``historyReplay: true``), or suppress a single reattach (``skipReplay: true`` /
+    ``hermesRelayReattach: true``). Spec clients keep full replay."""
+    from acp_adapter.relay import REATTACH_META
+
+    if request_meta.get(REATTACH_META) is True:
+        return False
+    sources = [request_meta]
+    if isinstance(request_meta.get("hermes"), dict):
+        sources.append(request_meta["hermes"])
+    for src in sources:
+        if isinstance(src.get("historyReplay"), bool):
+            return src["historyReplay"]
+        if isinstance(src.get("skipReplay"), bool):
+            return not src["skipReplay"]
+        if isinstance(src.get("skipHistoryReplay"), bool):
+            return not src["skipHistoryReplay"]
+    return not client_skip
+
+
 def _user_history_updates(message: dict[str, Any]):
     """Replay a persisted user row. A retained ``content_refused`` row keeps the user's ask visible
     (tagged ``hermes.contentRefused`` so a client can grey it) and is followed by the refusal notice
@@ -161,7 +205,10 @@ def _user_history_updates(message: dict[str, Any]):
                 content=TextContentBlock(type="text", text=text),
                 field_meta={"hermes": {"replay": True, "contentRefused": True}},
             )
-        yield acp.update_agent_message_text(notice)
+        notice_chunk = acp.update_agent_message_text(notice)
+        notice_chunk.message_id = str(uuid4())
+        notice_chunk.field_meta = {"hermes": {"replay": True}}
+        yield notice_chunk
         return
     if (chunk := _history_message_chunk("user", message)) is not None:
         yield chunk
@@ -177,10 +224,15 @@ def _history_replay_updates(history: list[dict[str, Any]], show_reasoning: bool 
         if role == "user":
             yield from _user_history_updates(message)
         elif role == "assistant":
+            message_id = str(uuid4())
             thought = _history_reasoning_text(message)
             if thought and show_reasoning:
-                yield acp.update_agent_thought_text(thought)
+                update = acp.update_agent_thought_text(thought)
+                update.message_id = message_id
+                update.field_meta = {"hermes": {"replay": True}}
+                yield update
             if (chunk := _history_message_chunk(role, message)) is not None:
+                chunk.message_id = message_id
                 yield chunk
             tool_calls = message.get("tool_calls")
             for tool_call in tool_calls if isinstance(tool_calls, list) else ():
@@ -299,6 +351,7 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
         super().__init__()
         self.session_manager = session_manager or SessionManager()
         self._conn: Optional[acp.Client] = None
+        self._skip_history_replay = False
 
     # ---- Connection lifecycle -----------------------------------------------
 
@@ -590,6 +643,9 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
             protocol_version if isinstance(protocol_version, int) else acp.PROTOCOL_VERSION,
         )
 
+        self._skip_history_replay = _client_skips_history_replay(
+            getattr(client_capabilities, "field_meta", None)
+        )
         return InitializeResponse(
             protocol_version=acp.PROTOCOL_VERSION,
             agent_info=Implementation(name="hermes-agent", version=get_version_info().base_version),
@@ -599,6 +655,7 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
                 session_capabilities=SessionCapabilities(
                     fork=SessionForkCapabilities(), list=SessionListCapabilities(), resume=SessionResumeCapabilities(),
                 ),
+                field_meta=dict(HISTORY_REPLAY_CAPABILITY_META),
             ),
             auth_methods=auth_methods,
         )
@@ -693,7 +750,8 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
             logger.warning("load_session: session %s not found", session_id)
             return None
         await self._attach_session_mcp(state, mcp_servers, "Loaded session %s", session_id)
-        return LoadSessionResponse(**await self._session_response_fields(state, "load"))
+        replay = _should_replay_history(getattr(self, "_skip_history_replay", False), kwargs)
+        return LoadSessionResponse(**await self._session_response_fields(state, "load" if replay else None))
 
     async def resume_session(
         self, cwd: str, session_id: str, mcp_servers: list | None = None, **kwargs: Any
@@ -703,7 +761,8 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
             logger.warning("resume_session: session %s not found, creating new", session_id)
             state = await asyncio.to_thread(self.session_manager.create_session, cwd=cwd)
         await self._attach_session_mcp(state, mcp_servers, "Resumed session %s", state.session_id)
-        return ResumeSessionResponse(**await self._session_response_fields(state, "resume"))
+        replay = _should_replay_history(getattr(self, "_skip_history_replay", False), kwargs)
+        return ResumeSessionResponse(**await self._session_response_fields(state, "resume" if replay else None))
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         # get_session restores a not-in-memory id from the DB (full AIAgent build) and waits
