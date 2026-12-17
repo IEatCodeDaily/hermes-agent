@@ -48,6 +48,34 @@ from hermes_cli._startup_fast import project_root_str
 from hermes_cli.profile_env import is_global_env, is_process_home, load_env_file
 
 
+def _local_compute_policy_denial(command: str) -> str | None:
+    """Return a denial message when the configured host policy rejects a command."""
+    checker = os.environ.get("HERMES_LOCAL_COMPUTE_POLICY", "").strip()
+    if not checker:
+        return None
+    try:
+        result = subprocess.run(
+            [checker],
+            input=command,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"BLOCKED: local-compute policy checker failed closed.\nReason: {exc}\n"
+    if result.returncode == 0:
+        return None
+    return (result.stdout or "").strip() or "BLOCKED: local compute policy denied this command."
+
+
+def _local_compute_policy_command(command: str) -> str | None:
+    """A shell command that prints the denial and exits 126, when the policy rejects *command*."""
+    denial = _local_compute_policy_denial(command)
+    return f"printf '%s\\n' {shlex.quote(denial.rstrip())}; exit 126" if denial else None
+
+
 _IS_WINDOWS = platform.system() == "Windows"
 
 logger = logging.getLogger(__name__)
@@ -1519,6 +1547,14 @@ class LocalEnvironment(BaseEnvironment):
         return {"secret_fd": _secret_fd_token(self._session_id), "secret_names": names,
                 "secret_gen": _secret_gen_token(self._session_id), "secret_src": _secret_src_token(self._session_id),
                 "secret_restore": _secret_restore_token(self._session_id)}
+
+    def execute(self, command: str, cwd: str = "", **kwargs) -> dict:
+        # **kwargs: upstream signature drift (yield_handler etc.) must not break the gate.
+        denial = _local_compute_policy_denial(command)
+        if denial:
+            return {"output": denial.rstrip() + "\n", "returncode": 126}
+        return super().execute(command, cwd=cwd, **kwargs)
+
 
     def get_temp_dir(self) -> str:
         """Shell-safe writable temp dir. Precedence: ``TERMINAL_TEMP_DIR``, TMPDIR/TMP/TEMP
