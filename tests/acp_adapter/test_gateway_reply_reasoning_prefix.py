@@ -6,6 +6,8 @@ class _R(GatewayReplyMixin):
     def __init__(self, streamed, shown=()):
         self._streamed = {"a": streamed}
         self._segments = {"a": list(shown)}
+        self._cut = {}
+        self._editor_cancels = set()
 
 
 ANSWER = "The map is live.\n\n**Q2:** layout?"

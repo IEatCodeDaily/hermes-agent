@@ -156,6 +156,9 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         self._settling = set()
         # Admissions a terminal receipt already delivered: their late message.complete adds nothing.
         self._receipted = {}
+        # Admissions whose terminal reply already went out (message.complete or receipt), so a
+        # duplicate completion or late retry receipt after prompt() pops _terminals never doubles it.
+        self._delivered = {}
         # ``gateway_replay_gap``: admission -> the reply segment shown when a gap cut it; own prompts awaiting
         # their terminal, in admission order; those whose reply the hole lost for good; per session, the gap
         # re-attaches sent and adopted (a snapshot covers the submits sent before its resume).
@@ -174,6 +177,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         # background roster); sessions whose async wake turn is running; exited processes held
         # past their finish until that wake settles (ACP v2's known-follow-up rule).
         self._state_update = False
+        self._skip_history_replay = False
         self._wake_inflight = set()
         self._exited_seen = {}
         # Sessions' finalized exits (their wake settled): reported once more if the owner's
@@ -210,19 +214,29 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         if getattr(event, "direction", None) == "incoming" and isinstance(message, dict) \
                 and message.get("method") == "initialize":
             from acp_adapter.elicitation import client_supports_form_elicitation
-            self._form_elicitation = client_supports_form_elicitation(message.get("params"))
-            self._state_update = _client_wants_state_update(message.get("params"))
+            from acp_adapter.server import _client_skips_history_replay
+            params = message.get("params")
+            self._form_elicitation = client_supports_form_elicitation(params)
+            self._state_update = _client_wants_state_update(params)
+            self._skip_history_replay = _client_skips_history_replay(
+                ((params or {}).get("clientCapabilities") or {}).get("_meta")
+            )
 
     @gateway_errors
     async def initialize(self, **kwargs):
         from hermes_cli import __version__
         from acp_adapter.auth import build_auth_methods
+        from acp_adapter.server import HISTORY_REPLAY_CAPABILITY_META, _client_skips_history_replay
+        client_caps = kwargs.get("client_capabilities")
+        if (caps_meta := getattr(client_caps, "field_meta", None)) is not None:
+            self._skip_history_replay = _client_skips_history_replay(caps_meta)
         response = InitializeResponse(protocol_version=acp.PROTOCOL_VERSION,
             agent_info=Implementation(name="hermes-agent", version=__version__),
             agent_capabilities=AgentCapabilities(load_session=True,
                 prompt_capabilities=PromptCapabilities(image=True),
                 session_capabilities=SessionCapabilities(fork=SessionForkCapabilities(), list=SessionListCapabilities(),
-                                                         resume=SessionResumeCapabilities())),
+                                                         resume=SessionResumeCapabilities()),
+                field_meta=dict(HISTORY_REPLAY_CAPABILITY_META)),
             auth_methods=await asyncio.to_thread(build_auth_methods))
         if self._mcp_projection is not None:
             # The SDK capability model otherwise silently drops this unstable field.
@@ -422,7 +436,13 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
     def _editor_id(self, session_id):
         return next((held for held, sid in self._aliases.items() if sid == session_id), session_id)
 
-    async def _session_fields(self, session_id, info, editor_id):
+    def _schedule_after_attach(self, session_id, editor_id):
+        if self._conn:
+            task = asyncio.get_running_loop().create_task(self._after_attach(session_id, editor_id))
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
+
+    async def _session_fields(self, session_id, info, editor_id, *, schedule_after_attach=True):
         """Main's new/load/resume/fork reply fields (model picker, modes, provenance ``_meta``); the
         command list and context indicator follow once the reply is queued, as main scheduled them."""
         from acp_adapter.gateway_session_meta import model_state, provenance_meta, session_config_options, session_modes
@@ -440,10 +460,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         for option in options:
             if option.id == EDIT_APPROVAL_POLICY_CONFIG_ID:
                 option.current_value = policy
-        if self._conn:
-            task = asyncio.get_running_loop().create_task(self._after_attach(session_id, editor_id))
-            self._background.add(task)
-            task.add_done_callback(self._background.discard)
+        if schedule_after_attach:
+            self._schedule_after_attach(session_id, editor_id)
         return {"models": models, "modes": modes, "field_meta": meta,
                 "config_options": options}
 
@@ -483,9 +501,6 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         info = await self._attach_info(client, session_id)
         if self._moved(info, cwd):
             info = await self._move_workspace(client, session_id, cwd)
-        if "cwd" not in info and self._conn:
-            await self._conn.session_update(session_id=held_id, update=acp.update_agent_message_text(
-                "Attached to the gateway's existing session policy; editor cwd is not applied.\n"))
         resume_params = {}
         if mcp_servers:
             # A non-empty list is the editor's selection. An empty one (load always carries a list)
@@ -507,6 +522,12 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         await self._adopt(session_id, snapshot)
         if 'editor' in resume_params:
             self._editor_mcp[session_id] = resume_params['editor']
+        # Finish slow RPCs and DB/inventory lookups BEFORE streaming replay: clients like T3 Code
+        # start a replay-idle timer on the first replay notification, so waiting on RPCs after
+        # replay can trip replay_idle before LoadSessionResponse arrives.
+        await self._request_live_reasoning(client, session_id)
+        fields = await self._session_fields(
+            session_id, {**info, **(snapshot.get("info") or {})}, held_id, schedule_after_attach=False)
         from acp_adapter.server import _history_replay_updates
         if self._conn and replay:
             # The editor replays the live transcript in stored order, as main's ACP did; archived rows
@@ -516,11 +537,23 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                     self._environ.get("HERMES_ACP_SHOW_REASONING", "1").lower() not in {"0", "false", "off"})):
                 # Notification ``_meta.isReplay``: T3 routes it to history, never to the live turn.
                 await self._conn.session_update(session_id=held_id, update=update, isReplay=True)
+        # Re-read mode in case the pump projected a change while replay was streaming (0 awaits).
+        from acp_adapter.gateway_session_meta import session_modes
+        from acp_adapter.modes import EDIT_APPROVAL_POLICY_CONFIG_ID, MODE_TO_EDIT_APPROVAL_POLICY
+        if (current_mode := self._modes.get(session_id)) is not None:
+            policy = MODE_TO_EDIT_APPROVAL_POLICY[current_mode]
+            fields["modes"] = session_modes({"edit_approval_policy": policy})
+            for option in fields["config_options"]:
+                if option.id == EDIT_APPROVAL_POLICY_CONFIG_ID:
+                    option.current_value = policy
+        if "cwd" not in info and self._conn:
+            await self._conn.session_update(session_id=held_id, update=acp.update_agent_message_text(
+                "Attached to the gateway's existing session policy; editor cwd is not applied.\n"))
         for pending in snapshot.get("prompts", []):
             self._permission(session_id, pending)
         await self._notify_unknown(session_id)
-        await self._request_live_reasoning(client, session_id)
-        return await self._session_fields(session_id, {**info, **(snapshot.get("info") or {})}, held_id)
+        self._schedule_after_attach(session_id, held_id)
+        return fields
 
     @staticmethod
     def _moved(info, cwd):
@@ -543,13 +576,15 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
 
     @gateway_errors
     async def load_session(self, cwd, session_id, mcp_servers=None, **kwargs):
-        return LoadSessionResponse(**await self._resume(cwd, session_id, mcp_servers))
+        from acp_adapter.server import _should_replay_history
+        return LoadSessionResponse(**await self._resume(
+            cwd, session_id, mcp_servers, replay=_should_replay_history(self._skip_history_replay, kwargs)))
 
     @gateway_errors
     async def resume_session(self, cwd, session_id, mcp_servers=None, **kwargs):
-        from acp_adapter.relay import REATTACH_META
+        from acp_adapter.server import _should_replay_history
         return ResumeSessionResponse(**await self._resume(
-            cwd, session_id, mcp_servers, replay=not kwargs.get(REATTACH_META, False)))
+            cwd, session_id, mcp_servers, replay=_should_replay_history(self._skip_history_replay, kwargs)))
 
     async def _cancel_admission(self, session_id, admission_id):
         client = await self._client()
@@ -996,10 +1031,14 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             self._receipted.pop(next(iter(self._receipted)))
         try:
             outcome = {"interrupted": "cancelled"}.get(receipt.get("outcome"), receipt.get("outcome"))
-            result = saved.get("result") or {}
-            await self._finish_reply(session_id, held_id, admission_id, {
-                "text": result.get("final_response") or "", "outcome": outcome,
-                "response_reused": result.get("response_reused"), "receipt": True})
+            if admission_id not in self._delivered:
+                self._delivered[admission_id] = None
+                while len(self._delivered) > 256:
+                    self._delivered.pop(next(iter(self._delivered)))
+                result = saved.get("result") or {}
+                await self._finish_reply(session_id, held_id, admission_id, {
+                    "text": result.get("final_response") or "", "outcome": outcome,
+                    "response_reused": result.get("response_reused"), "receipt": True})
             async with self._changed:
                 self._terminals[admission_id] = {"outcome": outcome}
                 self._changed.notify_all()
@@ -1225,13 +1264,16 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                     finalized.pop(next(iter(finalized)))
             await self._send_state_update(sid, editor_id, "idle",
                 stop_reason="cancelled" if payload.get("outcome") == "cancelled" else "end_turn")
-            if aid in self._settling or aid in self._receipted:
-                # A retry's terminal receipt claimed this reply; it is shown once, from there.
+            if aid in self._settling or aid in self._receipted or aid in self._delivered:
+                # A retry's terminal receipt or an earlier completion already delivered this reply.
                 self._streamed.pop(aid, None)
                 self._segments.pop(aid, None)
                 return
             self._settling.add(aid)
             try:
+                self._delivered[aid] = None
+                while len(self._delivered) > 256:
+                    self._delivered.pop(next(iter(self._delivered)))
                 await self._finish_reply(sid, editor_id, aid, payload)
                 async with self._changed:
                     self._terminals[aid] = payload
