@@ -68,6 +68,23 @@ async def test_show_reasoning_suppresses_live_answer_streaming(monkeypatch):
     assert runner._show_reasoning_for_source(local) is False
 
 
+async def test_acp_editor_gets_no_reasoning_block(monkeypatch):
+    """An ACP editor streams reasoning as thought chunks and the answer as deltas; a block-prefixed
+    final would paint the whole answer a second time under the reasoning."""
+    import gateway.run as gateway_run
+    import gateway.session_setting_commands as settings
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(gateway_run, "_load_gateway_config",
+                        lambda: {"display": {"show_reasoning": True}})
+    monkeypatch.setattr(settings, "local_policy", lambda runner, source: SimpleNamespace(source="acp"))
+    runner = _make_runner(ProgressCaptureAdapter(platform=Platform.LOCAL))
+    editor = SessionSource(platform=Platform.LOCAL, chat_id="42", chat_type="dm")
+
+    assert runner._show_reasoning_for_source(editor) is False
+    assert runner._hmwa_reasoning_block({"last_reasoning": "thinking"}, "answer", editor, False) == ""
+
+
 class _Consumer:
     """Captures stream_deltas_enabled the way the real consumer carries it."""
 
