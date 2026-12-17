@@ -328,10 +328,19 @@ def not_deferrable_error(name: str, session_tool_names: Optional[Iterable[str]] 
         candidates = sorted(n for n in registry.get_all_tool_names() if n.endswith(suffix))
     except Exception:
         candidates = []
+    nested = nested_tool_call_bridges(session_tool_names or ())
     hint = (f" Did you mean {', '.join(repr(c) for c in candidates)}?" if candidates
+            else f" It may live in an MCP server's own catalog: call one of {', '.join(nested)} with "
+                 "{\"name\", \"arguments\"}." if nested
             else " Use tool_search to find the exact name.")
     return (f"'{name}' is not a known tool name. Deferred tools must be invoked through tool_call "
             f"by the exact name tool_search returns (e.g. mcp__<server>__{{tool}}).{hint}")
+
+
+def nested_tool_call_bridges(names: Iterable[str]) -> list[str]:
+    """MCP tools that are themselves a ``tool_call`` bridge: servers (T3 Code's editor MCP) that
+    serve most of their surface from their own catalog, so those names never reach ours."""
+    return sorted(n for n in names if n.startswith("mcp__") and n.endswith(f"__{TOOL_CALL_NAME}"))
 
 
 # --- Deferral, the listing and the bridge tools ----------------------------------------------
@@ -767,6 +776,10 @@ def dispatch_tool_search(args: dict[str, Any], *, current_tool_defs: list[dict[s
                 "are connected and their tools remain available. Retry "
                 "tool_search with the service name plus a concrete action or "
                 "object before concluding the capability is unavailable.")
+            if nested := [n.removesuffix(TOOL_CALL_NAME) + TOOL_SEARCH_NAME
+                          for n in nested_tool_call_bridges(e.name for e in catalog)]:
+                group["hint"] += (f" Servers with their own catalog: search it with {', '.join(nested)}; "
+                                  "call its tools through tool_call by their bare name.")
         results.append(group)
     remote_count = sum(1 for name in tools_map if is_connector_name(name))
     payload: dict[str, Any] = {"queries": queries, "total_available": len(catalog) + remote_count,
@@ -908,6 +921,11 @@ def resolve_underlying_call(args: dict[str, Any], session_tool_names: Optional[I
     if unavailable:
         return None, {}, unavailable
     if not is_deferrable_tool_name(name, load_config_readonly().effective_defer_tools):
+        # A name nothing here owns belongs to the one nested catalog when there is exactly one
+        # (models follow T3's "tool_call({name, arguments})" literally through OUR bridge).
+        nested = nested_tool_call_bridges(session_tool_names or ())
+        if len(nested) == 1 and name not in _core_tool_names() and _registry_entry(name) is None:
+            return nested[0], {"name": name, "arguments": raw_args}, None
         return None, {}, not_deferrable_error(name, session_tool_names)
     return name, raw_args, None
 
