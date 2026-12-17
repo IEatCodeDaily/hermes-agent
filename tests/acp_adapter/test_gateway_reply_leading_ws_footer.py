@@ -7,6 +7,7 @@ class _R(GatewayReplyMixin):
         self._streamed = {"a": streamed}
         self._segments = {"a": list(shown)}
         self._cut = {}
+        self._editor_cancels = set()
 
 
 ANSWER = "I ran a small benchmark.\n\n**What I measured:** one process."
