@@ -100,14 +100,20 @@ class GatewayReplyMixin:
     def _final_remainder(self, aid, payload):
         """The part of the settled reply the editor has not been shown yet (exactly-once text)."""
         from agent.conversation_loop import INTERRUPT_WAITING_FOR_MODEL_PREFIX
+        from agent.i18n import t
 
         text = _text(payload)
         streamed = self._streamed.pop(aid, "")
         shown = self._segments.pop(aid, [])
         cut = self._cut.pop(aid, None)
-        # Local interrupt status is metadata; ACP carries it in stop_reason.
+        editor_cancelled = aid in self._editor_cancels
+        self._editor_cancels.discard(aid)
+        # Local interrupt status is metadata; ACP carries it in stop_reason. A turn this editor
+        # cancelled before the model ran is no lost message to resend: the editor stopped it (T3
+        # cancels to deliver a steer and sends the follow-up itself).
         if not text or (payload.get("outcome") == "cancelled"
-                        and text.startswith(INTERRUPT_WAITING_FOR_MODEL_PREFIX)):
+                        and text.startswith(INTERRUPT_WAITING_FOR_MODEL_PREFIX)) or (
+                editor_cancelled and text.strip() == t("gateway.errors.interrupted_before_start").strip()):
             return ""
         segments = {s.strip() for s in shown}
         if payload.get("response_reused") is True and (

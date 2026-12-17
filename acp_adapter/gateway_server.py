@@ -161,6 +161,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         # re-attaches sent and adopted (a snapshot covers the submits sent before its resume).
         self._cut, self._inflight, self._lost, self._resumes, self._adopted = {}, {}, {}, {}, {}
         self._pending_cancels = set()
+        # Admissions this editor cancelled (``session/cancel``; T3 also cancels to deliver a steer).
+        self._editor_cancels = set()
         # (session, tool_call_id) -> (tool name, args, admission) of a call still open on the editor.
         self._tool_args = {}
         # Session -> AssistantMessageIdAllocator: the ``messageId`` of the assistant message being streamed.
@@ -551,6 +553,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
 
     async def _cancel_admission(self, session_id, admission_id):
         client = await self._client()
+        self._editor_cancels.add(admission_id)
         # Cancel our own admission; another surface's running turn is not ours to
         # interrupt. Only when our admission is the one executing do we interrupt.
         try:
