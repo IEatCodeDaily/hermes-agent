@@ -436,9 +436,19 @@ async def _refreeze(authority, ref):
     servers = authority._local_editor_mcp.get(data['scope'])
     if servers is None:
         return  # the execution reports launch_credentials_unavailable
+    # Projection references change with every editor attach, so this names the current one.
+    attach = _json(servers)
+    retried = getattr(authority, '_editor_mcp_retried', None)
+    if retried is None:
+        retried = authority._editor_mcp_retried = {}
 
     def probe():
         names = _frozen_names(data, servers)
+        if len(names) < len(servers) and retried.get(data['scope']) != attach:
+            # A server whose discovery failed at freeze was left out of the manifest. Retry it once
+            # per editor attach (load/reconnect), or an old session never gets its tools back.
+            retried[data['scope']] = attach
+            names = _server_names(data['scope'], servers)
         with _borrowed(authority, data['scope'], servers, names, policy.cwd, partial=True) as (schemas, connected):
             complete = len(connected) == len(names)
             # A held connection keeps the registry schemas it was discovered with: ask the server.

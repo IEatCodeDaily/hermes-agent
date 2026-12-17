@@ -307,10 +307,11 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
         self._conn = conn
         logger.info("ACP client connected")
 
-    async def _send(self, session_id: str, update: Any, *, fail_msg: str, level: int = logging.WARNING) -> bool:
-        """``session_update`` that logs instead of raising; False on failure."""
+    async def _send(self, session_id: str, update: Any, *, fail_msg: str, level: int = logging.WARNING,
+                    **meta: Any) -> bool:
+        """``session_update`` (``meta`` = notification ``_meta``) that logs instead of raising; False on failure."""
         try:
-            await self._conn.session_update(session_id=session_id, update=update)
+            await self._conn.session_update(session_id=session_id, update=update, **meta)
             return True
         except Exception:
             logger.log(level, fail_msg, session_id, exc_info=True)
@@ -635,7 +636,9 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
         if not history:
             return
         for update in _history_replay_updates(history):
-            if not await self._send(state.session_id, update, fail_msg="Failed to replay ACP history for session %s"):
+            # Notification ``_meta.isReplay``: T3 routes it to history, never to the live turn.
+            if not await self._send(state.session_id, update, isReplay=True,
+                                    fail_msg="Failed to replay ACP history for session %s"):
                 return
 
     async def _session_response_fields(self, state: SessionState, replay_verb: str | None = None) -> dict[str, Any]:

@@ -512,7 +512,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             live = sorted((m for m in snapshot["messages"] if not m.get("archived")), key=lambda m: m.get("row_id") or 0)
             for update in _history_replay_updates(live, show_reasoning=(
                     self._environ.get("HERMES_ACP_SHOW_REASONING", "1").lower() not in {"0", "false", "off"})):
-                await self._conn.session_update(session_id=held_id, update=update)
+                # Notification ``_meta.isReplay``: T3 routes it to history, never to the live turn.
+                await self._conn.session_update(session_id=held_id, update=update, isReplay=True)
         for pending in snapshot.get("prompts", []):
             self._permission(session_id, pending)
         await self._notify_unknown(session_id)
