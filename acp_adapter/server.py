@@ -149,7 +149,7 @@ def _content_refused_notice(message: dict[str, Any]) -> str | None:
     return notice if isinstance(notice, str) and notice.strip() else CONTENT_REFUSED_NOTICE
 
 
-_CLIENT_META_NAMESPACES = ("hermes-agent", "hermes", "bb.dev")
+_CLIENT_META_NAMESPACES = ("hermes-agent", "hermes")
 HISTORY_REPLAY_CAPABILITY_META = {"hermes-agent": {"historyReplayOptOut": True}}
 
 

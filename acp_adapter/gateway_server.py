@@ -156,8 +156,9 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         self._settling = set()
         # Admissions a terminal receipt already delivered: their late message.complete adds nothing.
         self._receipted = {}
-        # Admissions whose terminal reply already went out (message.complete or receipt), so a
-        # duplicate completion or late retry receipt after prompt() pops _terminals never doubles it.
+        # (admission, final text) already shown, from message.complete or a receipt: a duplicate
+        # completion or late retry receipt after prompt() pops _terminals never doubles it. Keyed on
+        # the text so a later, different terminal for the same admission (retry after failure) shows.
         self._delivered = {}
         # ``gateway_replay_gap``: admission -> the reply segment shown when a gap cut it; own prompts awaiting
         # their terminal, in admission order; those whose reply the hole lost for good; per session, the gap
@@ -1018,6 +1019,11 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 self._lost[admission_id] = GatewayClientError("session_replay_gap")
                 self._changed.notify_all()
 
+    def _mark_delivered(self, admission_id, text):
+        self._delivered[(admission_id, text)] = None
+        while len(self._delivered) > 256:
+            self._delivered.pop(next(iter(self._delivered)))
+
     async def _settled_receipt(self, client, held_id, session_id, receipt, saved=None):
         """``saved``: the receipt already fetched with its result (a replay gap's recovery read)."""
         admission_id = receipt["admission_id"]
@@ -1031,14 +1037,13 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             self._receipted.pop(next(iter(self._receipted)))
         try:
             outcome = {"interrupted": "cancelled"}.get(receipt.get("outcome"), receipt.get("outcome"))
-            if admission_id not in self._delivered:
-                self._delivered[admission_id] = None
-                while len(self._delivered) > 256:
-                    self._delivered.pop(next(iter(self._delivered)))
-                result = saved.get("result") or {}
+            result = saved.get("result") or {}
+            text = result.get("final_response") or ""
+            if (admission_id, text) not in self._delivered:
                 await self._finish_reply(session_id, held_id, admission_id, {
-                    "text": result.get("final_response") or "", "outcome": outcome,
+                    "text": text, "outcome": outcome,
                     "response_reused": result.get("response_reused"), "receipt": True})
+                self._mark_delivered(admission_id, text)
             async with self._changed:
                 self._terminals[admission_id] = {"outcome": outcome}
                 self._changed.notify_all()
@@ -1264,17 +1269,17 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                     finalized.pop(next(iter(finalized)))
             await self._send_state_update(sid, editor_id, "idle",
                 stop_reason="cancelled" if payload.get("outcome") == "cancelled" else "end_turn")
-            if aid in self._settling or aid in self._receipted or aid in self._delivered:
+            if aid in self._settling or aid in self._receipted or (aid, payload.get("text") or "") in self._delivered:
                 # A retry's terminal receipt or an earlier completion already delivered this reply.
                 self._streamed.pop(aid, None)
                 self._segments.pop(aid, None)
                 return
             self._settling.add(aid)
             try:
-                self._delivered[aid] = None
-                while len(self._delivered) > 256:
-                    self._delivered.pop(next(iter(self._delivered)))
                 await self._finish_reply(sid, editor_id, aid, payload)
+                # Marked once shown (``_settling`` covers the await): a failed send leaves the
+                # retry receipt free to deliver it.
+                self._mark_delivered(aid, payload.get("text") or "")
                 async with self._changed:
                     self._terminals[aid] = payload
                     if len(self._terminals) > 256:

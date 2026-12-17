@@ -173,10 +173,9 @@ async def test_initialize_advertises_history_replay_opt_out_capability(tmp_path,
 @pytest.mark.parametrize("init_params,load_kwargs,expect_replay", [
     # Default spec clients (Zed / Codex / Claude Code / unmodified T3): replay ON.
     ({"clientCapabilities": {}}, {}, True),
-    # Negotiated initialize opt-out under hermes-agent / hermes / bb.dev: replay OFF.
+    # Negotiated initialize opt-out under hermes-agent / hermes: replay OFF.
     ({"clientCapabilities": {"_meta": {"hermes-agent": {"historyReplay": False}}}}, {}, False),
     ({"clientCapabilities": {"_meta": {"hermes": {"skipHistoryReplay": True}}}}, {}, False),
-    ({"clientCapabilities": {"_meta": {"bb.dev": {"historyReplay": False}}}}, {}, False),
     # Per-request opt-out on session/load (without initialize opt-out): replay OFF.
     ({"clientCapabilities": {}}, {"skipReplay": True}, False),
     ({"clientCapabilities": {}}, {"historyReplay": False}, False),
