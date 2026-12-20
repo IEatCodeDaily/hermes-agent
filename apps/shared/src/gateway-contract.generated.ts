@@ -4698,6 +4698,22 @@ export interface McpToolAnnotations {
   idempotentHint?: boolean | null
   openWorldHint?: boolean | null
 }
+export interface McpServersReadResourceParams {
+  profile?: string | null
+  name: string
+  uri: string
+}
+export interface McpServersReadResourceResult {
+  contents: McpResourceContent[]
+}
+/** One ``resources/read`` content block as the server answered it (``tools.mcp.handlers._render_read_resource_raw``). */
+export interface McpResourceContent {
+  uri: string
+  mimeType?: string | null
+  text?: string | null
+  blob?: string | null
+  _meta?: unknown
+}
 export interface McpServerNameParams {
   profile?: string | null
   name: string
@@ -5483,6 +5499,7 @@ export interface CanonicalCreateParams {
   profile?: string | null
   request_id?: string | null
   source?: 'cli' | 'tui' | 'gui' | 'acp' | 'tool' | 'oneshot'
+  t3_delegated?: boolean
   cwd?: string | null
   row_cwd?: string | null
   project_id?: string | null
@@ -5532,6 +5549,7 @@ export interface CanonicalSnapshot {
   info: CanonicalSnapshotInfo
   pending_connection?: ConnectionRequestPayload | null
   todo_state?: TodoState | null
+  handoff?: Record<string, unknown> | null
   open_requests?: OpenRequestEntry[] | null
 }
 export interface CanonicalPendingAdmission {
@@ -6537,6 +6555,7 @@ export interface ToolStartPayload {
   args_text?: string | null
   preview?: string | null
   labels?: ToolLabel[] | null
+  _meta?: Record<string, unknown> | null
 }
 /** ``tool_progress._on_tool_complete``; ``todos``/``revision`` merged in for the todo tools. */
 export interface ToolCompletePayload {
@@ -6552,6 +6571,7 @@ export interface ToolCompletePayload {
   revision?: number | null
   labels?: ToolLabel[] | null
   image_path?: string | null
+  _meta?: Record<string, unknown> | null
 }
 /** ``agent_callbacks`` tool_gen_callback. */
 export interface ToolGeneratingPayload {
@@ -7034,6 +7054,8 @@ export interface RpcMethods {
   'mcp.servers.oauth.poll': { params: McpOauthFlowParams; result: McpOauthPollResult }
   /** Begin a PKCE OAuth flow; the client opens auth_url and polls mcp.servers.oauth.poll. */
   'mcp.servers.oauth.start': { params: McpOauthStartParams; result: McpOauthStartResult }
+  /** Read one resource from a configured server in the (scoped) profile: the MCP Apps host page loader. */
+  'mcp.servers.read_resource': { params: McpServersReadResourceParams; result: McpServersReadResourceResult }
   /** Drop a server from the profile's config.yaml. */
   'mcp.servers.remove': { params: McpServerNameParams; result: McpServersRemoveResult }
   /** Store a credential in the profile's .env and reference it from the server config (header or env). */
@@ -7463,6 +7485,7 @@ export const RPC_METHODS = [
   'mcp.servers.oauth.cancel',
   'mcp.servers.oauth.poll',
   'mcp.servers.oauth.start',
+  'mcp.servers.read_resource',
   'mcp.servers.remove',
   'mcp.servers.set_api_key',
   'mcp.servers.status',

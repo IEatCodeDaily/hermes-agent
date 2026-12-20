@@ -1987,6 +1987,24 @@
       }
     },
     {
+      "name": "mcp.servers.read_resource",
+      "summary": "Read one resource from a configured server in the (scoped) profile: the MCP Apps host page loader.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/McpServersReadResourceParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/McpServersReadResourceResult"
+        }
+      }
+    },
+    {
       "name": "mcp.servers.remove",
       "summary": "Drop a server from the profile's config.yaml.",
       "params": [
@@ -9005,6 +9023,11 @@
             "title": "Source",
             "type": "string"
           },
+          "t3_delegated": {
+            "default": false,
+            "title": "T3 Delegated",
+            "type": "boolean"
+          },
           "cwd": {
             "anyOf": [
               {
@@ -11529,6 +11552,19 @@
               }
             ],
             "default": null
+          },
+          "handoff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Handoff"
           },
           "open_requests": {
             "anyOf": [
@@ -25261,6 +25297,61 @@
         "title": "McpProbeTool",
         "type": "object"
       },
+      "McpResourceContent": {
+        "additionalProperties": false,
+        "description": "One ``resources/read`` content block as the server answered it (``tools.mcp.handlers._render_read_resource_raw``).",
+        "properties": {
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          },
+          "mimeType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mimetype"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          },
+          "blob": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Blob"
+          },
+          "_meta": {
+            "default": null,
+            "title": "Meta"
+          }
+        },
+        "required": [
+          "uri"
+        ],
+        "title": "McpResourceContent",
+        "type": "object"
+      },
       "McpRuntimeStatus": {
         "enum": [
           "connected",
@@ -25668,6 +25759,54 @@
           "servers"
         ],
         "title": "McpServersListResult",
+        "type": "object"
+      },
+      "McpServersReadResourceParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "uri"
+        ],
+        "title": "McpServersReadResourceParams",
+        "type": "object"
+      },
+      "McpServersReadResourceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "contents": {
+            "items": {
+              "$ref": "#/components/schemas/McpResourceContent"
+            },
+            "title": "Contents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "contents"
+        ],
+        "title": "McpServersReadResourceResult",
         "type": "object"
       },
       "McpServersRemoveResult": {
@@ -49686,6 +49825,19 @@
             ],
             "default": null,
             "title": "Image Path"
+          },
+          "_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Meta"
           }
         },
         "required": [
@@ -49979,6 +50131,19 @@
             ],
             "default": null,
             "title": "Labels"
+          },
+          "_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Meta"
           }
         },
         "required": [

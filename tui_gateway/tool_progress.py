@@ -241,6 +241,16 @@ def _tool_labels(name: str, args: dict) -> list[dict] | None:
     return [label.as_payload() for label in tool_labels_for_call(name, args)] or None
 
 
+def _mcp_app_meta(name: str) -> dict | None:
+    """``ui.resourceUri`` + ``serverId`` for an MCP tool that links an MCP App (SEP-1865): what the
+    desktop needs to read the page through ``mcp.servers.read_resource``. None for every other tool."""
+    if not name.startswith("mcp__"):
+        return None
+    from tools.mcp.schema import mcp_app_meta  # health: allow PLC0415 -- startup budget
+
+    return mcp_app_meta(name)
+
+
 def _connector_tool_lifecycle(name: str, args: dict) -> bool:
     from tools.connectors import is_connector_name
 
@@ -302,6 +312,8 @@ def _on_tool_start(sid: str, tool_call_id: str, name: str, args: dict):
         payload: dict[str, object] = {"tool_id": tool_call_id, "name": name, "context": _tool_ctx(name, args)}
         if (labels := _tool_labels(name, args)) is not None:
             payload["labels"] = labels
+        if (app_meta := _mcp_app_meta(name)) is not None:
+            payload["_meta"] = app_meta
         # Full args (not just the 80-char `context` preview) so the desktop's expanded tool row is complete
         # while the tool runs. args.todos may be a partial merge — tool.complete is the truth.
         if args:
@@ -340,6 +352,8 @@ def _on_tool_complete(sid: str, tool_call_id: str, name: str, args: dict, result
     payload = {"tool_id": tool_call_id, "name": name, "args": args}
     if (labels := _tool_labels(name, args)) is not None:
         payload["labels"] = labels
+    if (app_meta := _mcp_app_meta(name)) is not None:
+        payload["_meta"] = app_meta
     if metadata is None:
         # Native runtimes may emit lifecycle callbacks without the tool executor.
         metadata = _prepare_tool_result_metadata(sid, tool_call_id, name, args, result).get("tool_result_metadata", {})

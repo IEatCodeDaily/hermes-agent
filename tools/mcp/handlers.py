@@ -879,6 +879,33 @@ def _render_read_resource(result, server_name: str) -> dict:
     return {"result": "\n".join(parts)}
 
 
+def _render_read_resource_raw(result, server_name: str) -> dict:
+    """``resources/read`` as the server answered it — per content block ``uri``, ``mimeType``,
+    ``text``/``blob`` and ``_meta`` — which is what an MCP Apps host renders from. Nothing is joined
+    or cached: the page must reach the host byte-for-byte."""
+    contents = []
+    for block in getattr(result, "contents", []):
+        entry = _pick(block, ("uri", "uri"), ("mimeType", "mime_type"), ("text", "text"), ("blob", "blob"),
+                      ("_meta", "meta"))
+        if "uri" in entry:
+            entry["uri"] = str(entry["uri"])
+        contents.append(strip_unicode_tags_deep(entry))
+    return {"contents": contents}
+
+
+def read_resource_for_host(server_name: str, uri: str, timeout: float = 30.0) -> dict:
+    """One ``resources/read`` for a UI surface (the gateway's MCP Apps page loader), down the same
+    admission/retry/timeout path as the ``read_resource`` tool. Returns ``{"contents": [...]}``;
+    raises ``RuntimeError`` with the server's error when the read fails."""
+    handler = _make_utility_handler("resources/read", "read_resource",
+                                    lambda session, args, sn: session.read_resource(args["uri"]),
+                                    _render_read_resource_raw, required="uri")(server_name, timeout)
+    payload = json.loads(handler({"uri": uri}))
+    if "error" in payload:
+        raise RuntimeError(str(payload["error"]))
+    return payload
+
+
 def _render_prompt_list(all_prompts, server_name: str) -> dict:
     prompts = []
     for p in all_prompts:
@@ -1041,16 +1068,22 @@ def _record_scope_trust(server_name: str, config: dict, scope: str) -> None:
         _record_cost_policy(server_name, config, key)
 
 
-def _track_mcp_tool_server(tool_name: str, server_name: str) -> None:
-    """Remember the exact raw MCP server that registered *tool_name*."""
+def _track_mcp_tool_server(tool_name: str, server_name: str, app_uri: Optional[str] = None) -> None:
+    """Remember the exact raw MCP server that registered *tool_name*, and the MCP Apps resource it
+    links (``app_uri``), so tool-call items/events can point a host at the page."""
     with _store.lock:
         _store.tool_server_names[tool_name] = server_name
+        if app_uri:
+            _store.tool_app_uris[tool_name] = app_uri
+        else:
+            _store.tool_app_uris.pop(tool_name, None)
 
 
 def _forget_mcp_tool_server(tool_name: str) -> None:
     """Forget MCP server provenance for a deregistered tool."""
     with _store.lock:
         _store.tool_server_names.pop(tool_name, None)
+        _store.tool_app_uris.pop(tool_name, None)
 
 
 def _server_key_for_task(server) -> object:
@@ -1220,7 +1253,8 @@ def _cached_tools(raws: Iterable[Any]) -> list[SimpleNamespace]:
     are dropped. Missing or non-dict ``annotations`` (older cache files) fail closed to write-capable."""
     return [SimpleNamespace(name=raw["name"], description=raw.get("description") or "",
                             inputSchema=raw["inputSchema"] if isinstance(raw.get("inputSchema"), dict) else {},
-                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None)
+                            annotations=raw["annotations"] if isinstance(raw.get("annotations"), dict) else None,
+                            meta=raw["_meta"] if isinstance(raw.get("_meta"), dict) else None)
             for raw in raws if isinstance(raw, dict) and raw.get("name")]
 
 
@@ -1232,6 +1266,7 @@ class _Candidate:
     origin: str
     schema: dict
     handler: Callable
+    app_uri: Optional[str] = None  # MCP Apps resource the tool links (`_meta.ui.resourceUri`)
 
     @property
     def is_utility(self) -> bool:
@@ -1250,7 +1285,8 @@ def _tool_candidates(name: str, tools: Iterable[Any], should_register: Callable[
         _schema._scan_mcp_description(name, t.name, t.description or "")
         schema = _schema._convert_mcp_schema(name, t)
         handler = _make_tool_handler(name, t.name, tool_timeout, native_images=True)
-        out.append(_Candidate(schema["name"], f"tool {t.name!r}", schema, handler))
+        out.append(_Candidate(schema["name"], f"tool {t.name!r}", schema, handler,
+                              app_uri=_schema.tool_ui_resource_uri(mcp_field(t, "meta", "meta"))))
     return out
 
 
@@ -1331,7 +1367,7 @@ def _register_candidates(name: str, candidates: list[_Candidate], *, check_fn: C
             is_async=False, description=c.schema.get("description") or "", scope=scope_value,
             execution_timeout=execution_timeout)
         if registry.get_toolset_for_tool(c.registry_name) == toolset_name:
-            _track_mcp_tool_server(c.registry_name, name)
+            _track_mcp_tool_server(c.registry_name, name, c.app_uri)
             if scope_value is not None:
                 with _store.lock:
                     _store.tool_scopes.setdefault(key, set()).add(scope_value)
@@ -1356,10 +1392,14 @@ def _write_schema_cache(name: str, server: "MCPServerTask", config: dict, should
             # *serialization* alias only, which pydantic does not apply to attribute access: a bare
             # camelCase getattr returns None on 2.x instead of raising.
             schema_obj = mcp_field(t, "input_schema", "inputSchema")
+            # `_meta` is kept for the one thing a host reads off it, the MCP Apps resourceUri; the
+            # cached copy is user-writable, so it is only ever read back through tool_ui_resource_uri.
+            meta = mcp_field(t, "meta", "meta")
             tools_payload.append({
                 "name": t.name, "description": t.description or "",
                 "inputSchema": schema_obj if isinstance(schema_obj, dict) else {},
                 "annotations": {"readOnlyHint": _annotation_read_only_hint(t)},
+                **({"_meta": meta} if isinstance(meta, dict) else {}),
             })
         utility_payload = [{"schema": e["schema"], "handler_key": e["handler_key"]}
                            for e in _select_utility_schemas(name, server, config)]

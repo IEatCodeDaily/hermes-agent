@@ -792,6 +792,31 @@ def build_tool_start(tool_call_id: str, tool_name: str, arguments: Args, *, edit
         return acp.start_tool_call(tool_call_id, safe_name, kind=get_tool_kind(safe_name), content=None, locations=[])
 
 
+MCP_UI_META_KEY = "ui"  # ext-apps (SEP-1865): `_meta.ui.resourceUri`, the key a host reads off the MCP tool
+
+
+def _mcp_item_meta(tool_name: str) -> Optional[dict[str, Any]]:
+    """``_meta`` for an ``mcp__<server>__<tool>`` item: the client-facing ``serverId`` / ``toolName`` and,
+    when the tool links an MCP App (SEP-1865), its ``ui.resourceUri`` reference so a host can render
+    the page. None for every other tool, so their items stay unchanged."""
+    if not tool_name.startswith("mcp__"):
+        return None
+    server, separator, native_name = tool_name[5:].partition("__")
+    if not (separator and server and native_name):
+        return None
+    # Editor discovery adds a session suffix for execution isolation; clients need
+    # the original server identity, not that private registry alias, for rendering.
+    editor = re.fullmatch(r"editor_(.+)_[0-9a-f]{8}", server)
+    meta: dict[str, Any] = {"serverId": editor[1] if editor else server, "toolName": native_name}
+    from tools.mcp.schema import mcp_app_meta  # health: allow PLC0415 -- keeps tools.mcp off the module import surface
+
+    if (app := mcp_app_meta(tool_name)) is not None:
+        meta[MCP_UI_META_KEY] = app[MCP_UI_META_KEY]
+        if editor is None:
+            meta["serverId"] = app["serverId"]  # the configured name a host reads the page with, not its sanitized segment
+    return meta
+
+
 def _build_tool_start(tool_call_id: str, tool_name: str, arguments: Args, *, edit_diff: Any = None) -> ToolCallStart:
     """Build the ToolCallStart event (unguarded; see ``build_tool_start``)."""
     raw_input = None
@@ -811,13 +836,8 @@ def _build_tool_start(tool_call_id: str, tool_name: str, arguments: Args, *, edi
         tool_call_id, build_tool_title(tool_name, arguments), kind=get_tool_kind(tool_name),
         content=content, locations=extract_locations(arguments), raw_input=raw_input,
     )
-    if tool_name.startswith("mcp__"):
-        server, separator, native_name = tool_name[5:].partition("__")
-        if separator and server and native_name:
-            # Editor discovery adds a session suffix for execution isolation; clients need
-            # the original server identity, not that private registry alias, for rendering.
-            editor = re.fullmatch(r"editor_(.+)_[0-9a-f]{8}", server)
-            update.field_meta = {"serverId": editor[1] if editor else server, "toolName": native_name}
+    if (meta := _mcp_item_meta(tool_name)) is not None:
+        update.field_meta = meta
     return update
 
 
@@ -847,11 +867,15 @@ def build_tool_complete(
             for key in ("structuredContent", "_meta"):
                 if key in data:
                     raw_output[key] = data[key]
-    return acp.update_tool_call(
+    update = acp.update_tool_call(
         tool_call_id, kind=get_tool_kind(tool_name),
         status="failed" if failed else "completed", content=content,
         raw_output=raw_output,
     )
+    # Only an app-linked tool carries `_meta` on completion; app-less MCP items are unchanged.
+    if (meta := _mcp_item_meta(tool_name)) is not None and MCP_UI_META_KEY in meta:
+        update.field_meta = meta
+    return update
 
 
 def build_tool_abandoned(tool_call_id: str, tool_name: str) -> ToolCallProgress:

@@ -1,4 +1,4 @@
-import type { ThreadMessageLike } from '@assistant-ui/react'
+import type { ThreadMessageLike, ToolCallMessagePartMcpMetadata } from '@assistant-ui/react'
 import { type BillingBlock, type MessageCompletePayload, type PersistedTurn, type ToolLabel } from '@hermes/shared'
 
 import type { ErrorSurface } from '@/lib/error-surface'
@@ -48,7 +48,17 @@ export interface TimelinePartMetadata {
   clarifyRequestId?: string
 }
 
-export type ChatMessagePart = Exclude<ThreadMessageLike['content'], string>[number] & TimelinePartMetadata
+type ThreadMessageLikePart = Exclude<ThreadMessageLike['content'], string>[number]
+type ThreadMessageLikeToolCall = Extract<ThreadMessageLikePart, { type: 'tool-call' }>
+// `mcp.app`: the MCP App a tool links (SEP-1865), carried from the gateway event's `_meta`; the
+// thread renders the app's own view for the call instead of the generic tool row.
+type ToolCallPartWithMcp = ThreadMessageLikeToolCall & { readonly mcp?: ToolCallMessagePartMcpMetadata }
+
+export type ChatMessagePart = (
+  | Exclude<ThreadMessageLikePart, ThreadMessageLikeToolCall>
+  | ToolCallPartWithMcp
+) &
+  TimelinePartMetadata
 
 /** A card a plugin posted into the conversation (display kind `plugin_card`).
  *  `directive` names a transcript directive the plugin's Desktop half claims;
@@ -159,6 +169,9 @@ export type GatewayEventPayload = {
   input?: unknown
   labels?: ToolLabel[]
   preview?: string
+  /** tool.start / tool.complete: an MCP App reference (`ui.resourceUri` + `serverId`) when the tool
+   *  links one; `lib/mcp-apps.mcpAppFromEventMeta` reads it. */
+  _meta?: unknown
   result?: unknown
   summary?: string
   error?: string | boolean

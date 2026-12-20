@@ -455,6 +455,8 @@ class ToolStartPayload(Payload):
     args_text: str | None = None
     preview: str | None = None
     labels: list[ToolLabel] | None = None
+    # MCP tool that links an MCP App (SEP-1865): `ui.resourceUri` + `serverId` (tools.mcp.schema.mcp_app_meta).
+    mcp_meta: dict[str, JsonValue] | None = Field(default=None, alias="_meta")
 
 
 event("tool.start", ToolStartPayload, doc="A tool call began (stable id + full args).")
@@ -475,6 +477,7 @@ class ToolCompletePayload(Payload):
     revision: int | None = None
     labels: list[ToolLabel] | None = None
     image_path: str | None = None  # local image the call produced or looked at (agent.terminal_image.tool_image_path)
+    mcp_meta: dict[str, JsonValue] | None = Field(default=None, alias="_meta")  # MCP Apps reference, as on tool.start
 
 
 event("tool.complete", ToolCompletePayload, doc="A tool call finished: parsed result, summary, optional diff / todo snapshot.")

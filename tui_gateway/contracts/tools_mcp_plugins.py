@@ -512,6 +512,28 @@ method("mcp.servers.test", params=McpServersTestParams, result=McpServersTestRes
        doc="Return live server tools when connected (unless refresh=true), else probe; OAuth without token is not ok.")
 
 
+class McpServersReadResourceParams(McpServerNameParams):
+    uri: str
+
+
+class McpResourceContent(Result):
+    """One ``resources/read`` content block as the server answered it (``tools.mcp.handlers._render_read_resource_raw``)."""
+
+    uri: str
+    mimeType: str | None = None
+    text: str | None = None
+    blob: str | None = None
+    mcp_meta: JsonValue = Field(default=None, alias="_meta")  # resource `_meta` (`ui.csp` for MCP Apps)
+
+
+class McpServersReadResourceResult(Result):
+    contents: list[McpResourceContent]
+
+
+method("mcp.servers.read_resource", params=McpServersReadResourceParams, result=McpServersReadResourceResult,
+       doc="Read one resource from a configured server in the (scoped) profile: the MCP Apps host page loader.")
+
+
 class McpServersRemoveResult(Result):
     ok: bool
     removed: bool

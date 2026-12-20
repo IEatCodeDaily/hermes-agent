@@ -48,6 +48,8 @@ class MCPRuntimeStore:
     cost_policies: dict[ServerKey, CostPolicy] = field(default_factory=dict)
     parallel_safe: set[ServerKey] = field(default_factory=set)
     tool_server_names: dict[str, str] = field(default_factory=dict)
+    # registry name -> MCP Apps resource URI (a tool's `_meta.ui.resourceUri`, SEP-1865).
+    tool_app_uris: dict[str, str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     loop: Optional[asyncio.AbstractEventLoop] = None
     thread: Optional[threading.Thread] = None
