@@ -7,7 +7,7 @@
   "rpc": {
    "authority": 121,
    "keep-host-wide": 1,
-   "undecided": 181
+   "undecided": 182
   },
   "websocket": {
    "undecided": 10
@@ -530,6 +530,7 @@
   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.oauth.cancel", "kind": "rpc", "ref": "D3"},
   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.oauth.poll", "kind": "rpc", "ref": "D3"},
   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.oauth.start", "kind": "rpc", "ref": "D3"},
+  {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.read_resource", "kind": "rpc", "ref": "D3"},
   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.remove", "kind": "rpc", "ref": "D3"},
   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.set_api_key", "kind": "rpc", "ref": "D3"},
   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "mcp.servers.status", "kind": "rpc", "ref": "D3"},

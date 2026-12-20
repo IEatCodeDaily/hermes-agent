@@ -105,6 +105,10 @@ def _tool_lifecycle_payload(call_id, tool_name, args) -> dict:
                "tool_call_id": str(call_id or ""), "tool_name": name, "args": bounded_args(args)}
     if labels := [label.as_payload() for label in tool_labels_for_call(name, args)]:
         payload["labels"] = labels
+    from tools.mcp.schema import mcp_app_meta  # health: allow PLC0415 -- startup budget
+
+    if (app_meta := mcp_app_meta(name)) is not None:
+        payload["_meta"] = app_meta  # an MCP App the tool links (SEP-1865): what a host renders the result with
     return payload
 
 

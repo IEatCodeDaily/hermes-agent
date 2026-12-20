@@ -1578,6 +1578,14 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, res)
 
 
+@_mcp_rpc("read_resource", (*_NAME, ("uri", _stripped)))
+def _(rid, params: dict) -> dict:
+    """One ``resources/read`` on the profile's ``name`` server → ``{contents: [{uri, mimeType, text?, blob?,
+    _meta?}]}``: the desktop's MCP Apps page loader (SEP-1865). A failed read → 5024."""
+    res = _tools_mod("tools.mcp.handlers").read_resource_for_host(_str_arg(params, "name"), _str_arg(params, "uri"))
+    return _ok(rid, res)
+
+
 @_mcp_rpc("remove")
 def _(rid, params: dict) -> dict:
     """Remove a server from the profile's config.yaml → ``{ok: true, removed: true}``."""

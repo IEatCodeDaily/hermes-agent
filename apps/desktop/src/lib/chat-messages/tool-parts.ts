@@ -1,6 +1,7 @@
 import type { ToolLabel } from '@hermes/shared'
 
 import { TOOL_LABELS_ARG } from '@/lib/connector-tools'
+import { mcpAppEventField } from '@/lib/mcp-apps'
 import { firstStringField, normalize } from '@/lib/text'
 import { isTodoToolName, parseTodos } from '@/lib/todos'
 import { effectiveToolCall } from '@/lib/tool-media-renderers'
@@ -374,6 +375,8 @@ export function upsertToolPart(
     args: args as never,
     argsText: JSON.stringify(args),
     timestamp: prev?.timestamp ?? occurredAt,
+    // The MCP App the tool links, when the event names one; a completion without it keeps the start's.
+    ...mcpAppEventField(payload?._meta),
     ...(phase === 'complete' && {
       completedAt: occurredAt,
       result: payload?.result !== undefined ? payload.result : prevResult,

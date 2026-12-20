@@ -519,6 +519,40 @@ def _strip_reserved_meta_keys(meta) -> Optional[dict[str, Any]]:
     return out or None
 
 
+MCP_UI_META_KEY = "ui"  # ext-apps (SEP-1865, 2026-01-26): a tool's `_meta.ui.resourceUri`
+# The same reference in the forms hosts meet: the spec's nested `ui`, its reserved extension label
+# (proposed as the prefixed key, ext-apps#394), and the deprecated flat `ui/resourceUri`.
+MCP_UI_META_KEYS = (MCP_UI_META_KEY, "io.modelcontextprotocol/ui", "ui/resourceUri")
+
+
+def tool_ui_resource_uri(meta) -> Optional[str]:
+    """The MCP Apps resource a tool definition links (``_meta.ui.resourceUri``; the deprecated flat
+    ``_meta["ui/resourceUri"]`` still counts). None when absent or malformed."""
+    if not isinstance(meta, dict):
+        return None
+    for key in MCP_UI_META_KEYS:
+        ui = meta.get(key)
+        if isinstance(ui, dict):
+            ui = ui.get("resourceUri")
+        if isinstance(ui, str) and ui.strip():
+            return ui.strip()
+    return None
+
+
+def mcp_app_meta(tool_name: str) -> Optional[dict[str, Any]]:
+    """``_meta`` for a tool-call item/event whose MCP tool links an MCP App: the tool's ``ui.resourceUri``
+    reference plus the owning ``serverId``, which is what a host needs to ``resources/read`` the page.
+    None for every other tool, so their items stay unchanged."""
+    if not tool_name.startswith(MCP_TOOL_NAME_PREFIX):
+        return None
+    with _store.lock:
+        uri = _store.tool_app_uris.get(tool_name)
+        server = _store.tool_server_names.get(tool_name)
+    if not uri or not server:
+        return None
+    return {MCP_UI_META_KEY: {"resourceUri": uri}, "serverId": server}
+
+
 def _base_mime(mime_type) -> str:
     """``type/subtype`` of a MIME string, lower-cased, parameters dropped."""
     return str(mime_type or "").split(";", 1)[0].strip().lower()

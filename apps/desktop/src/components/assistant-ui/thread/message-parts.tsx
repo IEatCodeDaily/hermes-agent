@@ -1,4 +1,5 @@
 import {
+  getMcpAppFromToolPart,
   type ReasoningMessagePartComponent,
   type TextMessagePartProps,
   type ToolCallMessagePartProps,
@@ -26,6 +27,7 @@ import { useTextPartFolded, useWorkFolded } from '@/components/assistant-ui/thre
 import { DelegateTool } from '@/components/assistant-ui/tool/delegate'
 import { ToolFallback, ToolGroupSlot } from '@/components/assistant-ui/tool/fallback'
 import { parseMaybeObject, toolCallFailed } from '@/components/assistant-ui/tool/fallback-model'
+import { McpAppTool } from '@/components/assistant-ui/tool/mcp-app'
 import { formatElapsed, useElapsedSeconds, useMeasuredDuration } from '@/components/chat/activity-timer'
 import { ActivityTimerText } from '@/components/chat/activity-timer-text'
 import { GeneratedImage } from '@/components/chat/generated-image-result'
@@ -131,6 +133,24 @@ const SetupBeatToolPart: FC<TimelineToolCallProps> = props => {
 const ConnectionsToolPart: FC<TimelineToolCallProps> = props =>
   mcpTargets(props.toolName, props.args).length > 0 ? <McpSetupTool {...props} /> : <ConnectorTool {...props} />
 
+// An MCP App (SEP-1865) is the view its server built for this call's result, so it takes the row the
+// way an image card takes image_generate's. A call sealed without a result is history the view cannot
+// show; the generic row says so. A failed call still goes to the view: the result carries the error.
+const McpAppToolPart: FC<TimelineToolCallProps> = props => {
+  const app = getMcpAppFromToolPart(props)
+
+  if (!app || settledWithoutResult(props)) {
+    return <ToolFallback {...props} />
+  }
+
+  return (
+    <>
+      <TimelineTimestamp className="mb-0.5 block" completedAt={props.completedAt} timestamp={props.timestamp} />
+      <McpAppTool {...props} app={app} />
+    </>
+  )
+}
+
 const TOOL_CARDS: Record<CardToolName, FC<TimelineToolCallProps>> = {
   clarify: ClarifyToolPart,
   delegate_task: DelegateToolPart,
@@ -183,6 +203,11 @@ const ChainToolFallback: FC<TimelineToolCallProps> = props => {
     const ToolCard = TOOL_CARDS[props.toolName]
 
     return <ToolCard {...props} />
+  }
+
+  // An MCP App's view is content, like a card: it stays up whatever display.tool_progress says.
+  if (getMcpAppFromToolPart(props)) {
+    return <McpAppToolPart {...props} />
   }
 
   // A reloaded transcript holds the model's own call: set_theme reached through the tool_call bridge.
