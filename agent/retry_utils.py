@@ -229,8 +229,10 @@ RETRY_AFTER_CAP_S = 600.0
 
 def provider_retry_after_seconds(error: Any) -> Optional[float]:
     """Provider-declared cooldown: the ``Retry-After`` header, else a ``retry_after`` body field
-    (top level or nested under ``error``). None when absent, unparseable or zero: a zero or expired
-    cooldown carries no usable wait, and treating it as one would hot-loop the provider."""
+    (top level or nested under ``error``), else a "(reset after Xm Ys)" message-text declaration
+    (combo aggregators such as 9router embed the reset only in the error message). None when
+    absent, unparseable or zero: a zero or expired cooldown carries no usable wait, and treating
+    it as one would hot-loop the provider."""
     value = parse_retry_after_seconds(getattr(getattr(error, "response", None), "headers", None))
     if value is None:
         body = getattr(error, "body", None)
@@ -240,4 +242,23 @@ def provider_retry_after_seconds(error: Any) -> Optional[float]:
             if value is None and isinstance(nested, dict):
                 # A top-level retry_after can coexist with a nested error object.
                 value = parse_retry_after_seconds(body.get("retry_after"))
+    if value is None:
+        value = _reset_after_message_seconds(str(getattr(error, "message", "") or error))
     return value if value is not None and value > 0 else None
+
+
+_RESET_AFTER_RE = re.compile(
+    r"reset after\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s(?:ec)?)?", re.IGNORECASE)
+
+
+def _reset_after_message_seconds(text: str) -> Optional[float]:
+    """Seconds from a "(reset after 11m 36s)" / "(reset after 2h 5m)" style message, else None.
+    Requires at least one h/m/s component so a bare "reset" mention never matches."""
+    if not text or "reset after" not in text.lower():
+        return None
+    m = _RESET_AFTER_RE.search(text)
+    if not m:
+        return None
+    h, minutes, s = (int(g) if g else 0 for g in m.groups())
+    total = h * 3600 + minutes * 60 + s
+    return float(total) if total > 0 else None
