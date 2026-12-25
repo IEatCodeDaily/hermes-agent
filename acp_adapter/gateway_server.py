@@ -5,6 +5,7 @@ import asyncio
 from contextlib import suppress
 import logging
 import os
+import re
 import uuid
 
 import acp
@@ -45,8 +46,12 @@ async def _rename_t3_thread(title, environ):
     ``session_info_update`` titles, but gives each ACP agent a thread-bound MCP credential
     (``T3_ACP_MCP_*``) and a CLI caller for it (``T3_ACP_MCP_NODE acp-mcp-call``)."""
     node = environ.get("T3_ACP_MCP_NODE")
-    # A title naming T3's own instruction wrapper says nothing about the work; never mirror it.
-    if "t3_code_instructions" in title or title.lower().startswith("t3 code interaction"):
+    # T3's own wrapper text says nothing about the work, and "#N" is only the session store's
+    # duplicate counter (bumped by every compaction). Mirroring either overwrites a good name.
+    lowered = title.strip().lower()
+    if ("t3_code_instructions" in lowered
+            or lowered.startswith(("t3 code interaction", "[t3 code", "context handoff"))
+            or re.search(r"\s#\d+$", lowered)):
         return
     if not (node and environ.get("T3_ACP_MCP_ENDPOINT") and environ.get("T3_ACP_MCP_AUTHORIZATION")):
         return
